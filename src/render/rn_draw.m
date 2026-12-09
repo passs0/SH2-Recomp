@@ -1416,11 +1416,19 @@ static int mfx_role(const char *name) {
     for (int i = 0; i < 5; i++) if (!strncmp(name, skip[i], 12)) return 's';
     return 0;
 }
-static int mfx_is_color_fmt(MTLPixelFormat f) {
+static int mfx_is_hdr_color_fmt(MTLPixelFormat f) {
     switch (f) {
         case MTLPixelFormatRG11B10Float:
         case MTLPixelFormatRGBA16Float:
         case MTLPixelFormatRGBA32Float:
+            return 1;
+        default:
+            return 0;
+    }
+}
+static int mfx_is_color_fmt(MTLPixelFormat f) {
+    if (mfx_is_hdr_color_fmt(f)) return 1;
+    switch (f) {
         case MTLPixelFormatRGB10A2Unorm:
         case MTLPixelFormatRGBA8Unorm:
         case MTLPixelFormatRGBA8Unorm_sRGB:
@@ -1498,6 +1506,7 @@ static int mfx_upscale(RnShader *sh) {
     // by format & dimensions rather than hardcoded register numbers (FSR 3.1 moves SRV/UAV layouts vs FSR 3.0).
     id<MTLTexture> u0 = nil, u1 = nil, color = nil, color_fallback = nil;
     unsigned color_slot = 999, out_slot = 999;
+    int color_rank = -1;
     for (int i = 0; i < dump_ncs; i++) {
         id<MTLTexture> t = dump_cs[i].t;
         if (!dump_cs[i].write || !mfx_is_color_fmt(t.pixelFormat)) continue;
@@ -1512,11 +1521,16 @@ static int mfx_upscale(RnShader *sh) {
         if (dump_cs[i].write || !mfx_is_color_fmt(t.pixelFormat)) continue;
         if (t.width < w || t.height < h) continue;
         if (t == u0 || t == u1) continue;
-        if (dump_cs[i].slot != 3) {
-            // Prefer the texture closest to render size (handles padded SceneColor and letterboxed cutscenes)
-            if (!color || (t.width <= color.width && t.height <= color.height)) { color = t; color_slot = dump_cs[i].slot; }
-        } else {
-            color_fallback = t;
+        if (dump_cs[i].slot == 3) { color_fallback = t; continue; }
+        // Rank HDR floating-point scene colour (r_input_color_jittered, e.g. RGBA16F/RG11B10F at t8)
+        // strictly above 8-bit UNORM masks (e.g. r_dilated_reactive_masks RGBA8Unorm at t1).
+        int rank = (mfx_is_hdr_color_fmt(t.pixelFormat) ? 4 : 0)
+                 + (out && t.pixelFormat == out.pixelFormat ? 2 : 0)
+                 + (dump_cs[i].slot == 8 ? 1 : 0);
+        uint64_t area = (uint64_t)t.width * t.height;
+        uint64_t best_area = color ? (uint64_t)color.width * color.height : UINT64_MAX;
+        if (!color || rank > color_rank || (rank == color_rank && area < best_area)) {
+            color = t; color_slot = dump_cs[i].slot; color_rank = rank;
         }
     }
     if (!color && color_fallback) { color = color_fallback; color_slot = 3; }

@@ -2,9 +2,11 @@
 // each FRHIComputePipelineState, from the converted shaders (rn_shader.m) and the state objects (rn_state.m). The
 // engine creates nearly all of them during its start-up precompile of the game's recorded pipelines.
 #import <Metal/Metal.h>
+#include <dirent.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -18,12 +20,32 @@ enum { PI_VERTEX_DECL = 0x00, PI_VS = 0x08, PI_PS = 0x10, PI_SHADERS_END = 0x30,
        PI_DEPTH_FORMAT = 0xa8, PI_NUM_SAMPLES = 0xc0 };
 enum { VERTEX_BUFFER0 = 6, STAGE_IN_ATTRIBUTE0 = 11, ZERO_BUFFER = 6 + 17 };   // the converter's kIRVertexBufferBindPoint, kIRStageInAttributeStartIndex
 
+// Sharded MTLBinaryArchive cache:
+// - Each shard caps at AR_SHARD_MAX_PSOS (~50-70 MB), staying well below Apple gpuarchiver's LMDB MDB_MAP_FULL ceiling.
+// - Loaded shards are immutable (lock-free parallel lookup across all threads).
+// - Active write buckets are detached under a brief mutex and serialized on a background thread with ZERO locks held,
+//   so serialization never stalls the game or render threads.
+enum { AR_SHARD_MAX_PSOS = 3500, AR_MAX_SHARDS = 24, AR_IDLE_MIN_PSOS = 250 };
+static const uint64_t AR_IDLE_NS = 10000000000ULL;   // 10 s idle before flushing a >=250 PSO partial shard
+
+typedef struct ArBucket {
+    void *ar;                   // retained id<MTLBinaryArchive>
+    _Atomic uint32_t writers;   // active add* calls in flight on this bucket
+    uint32_t reserved;          // slots claimed (guarded by ar_mu)
+    _Atomic uint32_t added;     // completed add* calls
+    struct ArBucket *next;      // save queue link (guarded by ar_mu)
+} ArBucket;
+
 static _Atomic uint64_t g_made, g_refused, g_missing, c_made, c_refused, c_missing, nanos;
-static _Atomic uint64_t ar_hits, ar_misses, ar_dirty, ar_last_add_ns;
-static id<MTLBinaryArchive> ar;
-static int ar_loaded;
-static char ar_path[1024];
-static pthread_rwlock_t ar_rw = PTHREAD_RWLOCK_INITIALIZER;
+static _Atomic uint64_t ar_hits, ar_misses, ar_last_add_ns;
+static _Atomic int ar_stopping, ar_next_shard;
+static int ar_enabled, ar_saver_started, ar_queued_count;
+static char ar_dir[1024];
+static NSArray<id<MTLBinaryArchive>> *ar_readonly;   // immutable snapshot array (pointer swap guarded by ar_mu)
+static ArBucket *ar_cur, *ar_save_head, *ar_save_tail;
+static pthread_mutex_t ar_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t ar_cond = PTHREAD_COND_INITIALIZER;
+static pthread_t ar_saver_th;
 static pthread_once_t ar_once = PTHREAD_ONCE_INIT;
 
 void rn_pipeline_stats(uint64_t s[6]) { s[0] = g_made; s[1] = g_refused; s[2] = g_missing; s[3] = c_made; s[4] = c_refused; s[5] = c_missing; }
@@ -35,46 +57,119 @@ static void refused(const char *what, NSError *e) {
     if (n++ < 12) RN_LOG("Metal refuses a %s pipeline: %s\n", what, e.localizedDescription.UTF8String);
 }
 
-static void archive_flush_now(void) {
-    if (!ar || !atomic_load(&ar_dirty)) return;
+static void archive_save_bucket(ArBucket *b) {
+    if (!b) return;
+    // Wait only for already-in-flight add* calls on this detached bucket; new PSOs go straight to a fresh bucket.
+    while (atomic_load(&b->writers) > 0) usleep(2000);
+    uint32_t added = atomic_load(&b->added);
     @autoreleasepool {
-        pthread_rwlock_wrlock(&ar_rw);
-        uint64_t added = atomic_exchange(&ar_dirty, 0);
-        if (!added) { pthread_rwlock_unlock(&ar_rw); return; }
-        char tmp[1100];
-        snprintf(tmp, sizeof tmp, "%s.%d.tmp", ar_path, getpid());
-        uint64_t t0 = now();
-        NSError *se = nil;
-        BOOL ok = [ar serializeToURL:[NSURL fileURLWithPath:@(tmp)] error:&se];
-        pthread_rwlock_unlock(&ar_rw);
-        if (ok) {
-            if (rename(tmp, ar_path) == 0) {
+        id<MTLBinaryArchive> bar = CFBridgingRelease(b->ar);
+        b->ar = NULL;
+        if (added > 0 && ar_next_shard < AR_MAX_SHARDS) {
+            int idx = ar_next_shard++;
+            char dst[1100], tmp[1140];
+            snprintf(dst, sizeof dst, "%s/shard_%03d.metallib", ar_dir, idx);
+            snprintf(tmp, sizeof tmp, "%s.%d.tmp", dst, getpid());
+            uint64_t t0 = now();
+            NSError *se = nil;
+            BOOL ok = [bar serializeToURL:[NSURL fileURLWithPath:@(tmp)] error:&se];
+            bar = nil;   // release writable archive & its gpuarchiver scratch state immediately
+            if (ok && rename(tmp, dst) == 0) {
                 struct stat st;
-                double mb = (stat(ar_path, &st) == 0) ? st.st_size / 1048576.0 : 0.0;
-                RN_LOG("pipeline archive: saved %llu new pipelines (%.1f MB in %.2f s)\n",
-                       (unsigned long long)added, mb, (now() - t0) / 1e9);
+                double mb = (stat(dst, &st) == 0) ? st.st_size / 1048576.0 : 0.0;
+                RN_LOG("pipeline archive: saved shard_%03d (%u pipelines, %.1f MB in %.2f s)\n",
+                       idx, added, mb, (now() - t0) / 1e9);
+                id<MTLDevice> mtl = (__bridge id<MTLDevice>)rn_gpu.mtl;
+                if (mtl && !ar_stopping) {
+                    MTLBinaryArchiveDescriptor *ad = [MTLBinaryArchiveDescriptor new];
+                    ad.url = [NSURL fileURLWithPath:@(dst)];
+                    id<MTLBinaryArchive> ro = [mtl newBinaryArchiveWithDescriptor:ad error:nil];
+                    if (ro) {
+                        pthread_mutex_lock(&ar_mu);
+                        ar_readonly = ar_readonly ? [ar_readonly arrayByAddingObject:ro] : @[ ro ];
+                        pthread_mutex_unlock(&ar_mu);
+                    }
+                }
             } else {
                 unlink(tmp);
+                static _Atomic int logged;
+                if (logged++ < 4) RN_LOG("pipeline archive: shard_%03d serialize failed: %s\n", idx, se ? se.localizedDescription.UTF8String : "rename failed");
             }
-        } else {
-            unlink(tmp);
-            static _Atomic int logged;
-            if (!logged++) RN_LOG("pipeline archive: serialize failed: %s\n", se ? se.localizedDescription.UTF8String : "unknown");
         }
     }
+    free(b);
 }
 
 static void *archive_saver(void *arg) {
     (void)arg;
     pthread_setname_np("PipelineArchiveSaver");
+    pthread_mutex_lock(&ar_mu);
     for (;;) {
-        sleep(2);
-        uint64_t d = atomic_load(&ar_dirty);
-        if (!d) continue;
-        uint64_t age = now() - atomic_load(&ar_last_add_ns);
-        if (age >= 3000000000ULL || d >= 8000) archive_flush_now();
+        if (ar_save_head) {
+            ArBucket *b = ar_save_head;
+            ar_save_head = b->next;
+            if (!ar_save_head) ar_save_tail = NULL;
+            if (ar_queued_count > 0) ar_queued_count--;
+            pthread_mutex_unlock(&ar_mu);
+            archive_save_bucket(b);
+            pthread_mutex_lock(&ar_mu);
+            continue;
+        }
+        if (ar_stopping) {
+            if (ar_cur) {
+                ArBucket *b = ar_cur;
+                ar_cur = NULL;
+                pthread_mutex_unlock(&ar_mu);
+                archive_save_bucket(b);
+                pthread_mutex_lock(&ar_mu);
+                continue;
+            }
+            break;
+        }
+        if (ar_cur && atomic_load(&ar_cur->added) >= AR_IDLE_MIN_PSOS) {
+            uint64_t last = atomic_load(&ar_last_add_ns);
+            if (last && (now() - last) >= AR_IDLE_NS) {
+                ArBucket *b = ar_cur;
+                ar_cur = NULL;
+                pthread_mutex_unlock(&ar_mu);
+                archive_save_bucket(b);
+                pthread_mutex_lock(&ar_mu);
+                continue;
+            }
+        }
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += 2;
+        pthread_cond_timedwait(&ar_cond, &ar_mu, &ts);
     }
+    pthread_mutex_unlock(&ar_mu);
     return NULL;
+}
+
+static void archive_shutdown(void) {
+    if (!ar_saver_started) return;
+    pthread_mutex_lock(&ar_mu);
+    ar_stopping = 1;
+    pthread_cond_broadcast(&ar_cond);
+    pthread_mutex_unlock(&ar_mu);
+    pthread_join(ar_saver_th, NULL);
+    ar_saver_started = 0;
+}
+
+static void archive_cleanup_dir(const char *dir, const char *suffix) {
+    DIR *d = opendir(dir);
+    if (!d) return;
+    size_t slen = strlen(suffix);
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        size_t nlen = strlen(de->d_name);
+        if (nlen >= slen && strcmp(de->d_name + nlen - slen, suffix) == 0) {
+            char p[1200];
+            snprintf(p, sizeof p, "%s/%s", dir, de->d_name);
+            unlink(p);
+        }
+    }
+    closedir(d);
 }
 
 static void archive_init(void) {
@@ -84,80 +179,143 @@ static void archive_init(void) {
     if (!mtl) return;
     @autoreleasepool {
         const char *home = getenv("HOME") ? getenv("HOME") : "/tmp";
-        char dir[1024];
-        snprintf(dir, sizeof dir, "%s/Library/Caches/%s", home, rt_game.data_name);
-        mkdir(dir, 0755);
-        snprintf(ar_path, sizeof ar_path, "%s/pipelines.metallib", dir);
-        struct stat st;
-        if (stat(ar_path, &st) == 0 && st.st_size > 0) {
+        char base[1024];
+        snprintf(base, sizeof base, "%s/Library/Caches/%s", home, rt_game.data_name);
+        mkdir(base, 0755);
+        // Remove legacy monolithic pipelines.metallib and any stale temp .metallib files in base dir
+        archive_cleanup_dir(base, ".metallib");
+        snprintf(ar_dir, sizeof ar_dir, "%s/pipelines", base);
+        mkdir(ar_dir, 0755);
+        archive_cleanup_dir(ar_dir, ".tmp");
+
+        NSMutableArray<id<MTLBinaryArchive>> *loaded = [NSMutableArray new];
+        double total_mb = 0.0;
+        int max_idx = -1, bad = 0;
+        for (int i = 0; i < AR_MAX_SHARDS; i++) {
+            char p[1100];
+            snprintf(p, sizeof p, "%s/shard_%03d.metallib", ar_dir, i);
+            struct stat st;
+            if (stat(p, &st) != 0 || st.st_size <= 0) continue;
             MTLBinaryArchiveDescriptor *ad = [MTLBinaryArchiveDescriptor new];
-            ad.url = [NSURL fileURLWithPath:@(ar_path)];
+            ad.url = [NSURL fileURLWithPath:@(p)];
             NSError *e = nil;
-            ar = [mtl newBinaryArchiveWithDescriptor:ad error:&e];
-            if (ar) {
-                ar_loaded = 1;
-                RN_LOG("pipeline archive: loaded %s (%.1f MB)\n", ar_path, st.st_size / 1048576.0);
+            id<MTLBinaryArchive> sh = [mtl newBinaryArchiveWithDescriptor:ad error:&e];
+            if (sh) {
+                [loaded addObject:sh];
+                total_mb += st.st_size / 1048576.0;
+                max_idx = i;
             } else {
-                RN_LOG("pipeline archive: discarding incompatible/corrupt %s (%s)\n", ar_path, e ? e.localizedDescription.UTF8String : "unknown");
-                unlink(ar_path);
+                bad++;
+                unlink(p);
             }
         }
-        if (!ar) {
-            MTLBinaryArchiveDescriptor *ad = [MTLBinaryArchiveDescriptor new];
-            NSError *e = nil;
-            ar = [mtl newBinaryArchiveWithDescriptor:ad error:&e];
-            if (ar) RN_LOG("pipeline archive: starting fresh at %s\n", ar_path);
-            else RN_LOG("pipeline archive: unavailable (%s)\n", e ? e.localizedDescription.UTF8String : "unknown");
+        ar_readonly = [loaded copy];
+        ar_next_shard = max_idx + 1;
+        if (bad) RN_LOG("pipeline archive: discarded %d incompatible/corrupt shard(s)\n", bad);
+        if (loaded.count > 0) {
+            RN_LOG("pipeline archive: loaded %lu shard(s) (%.1f MB) from %s\n",
+                   (unsigned long)loaded.count, total_mb, ar_dir);
+        } else {
+            RN_LOG("pipeline archive: starting fresh in %s\n", ar_dir);
         }
-        if (ar) {
-            atexit(archive_flush_now);
-            pthread_t th;
-            if (pthread_create(&th, NULL, archive_saver, NULL) == 0) pthread_detach(th);
+        ar_enabled = 1;
+        if (pthread_create(&ar_saver_th, NULL, archive_saver, NULL) == 0) {
+            ar_saver_started = 1;
+            atexit(archive_shutdown);
         }
     }
 }
 
+static NSArray<id<MTLBinaryArchive>> *archive_readonly_snapshot(void) {
+    pthread_mutex_lock(&ar_mu);
+    NSArray<id<MTLBinaryArchive>> *snap = ar_readonly;
+    pthread_mutex_unlock(&ar_mu);
+    return snap;
+}
+
+static ArBucket *archive_acquire_writer(id<MTLDevice> mtl) {
+    pthread_mutex_lock(&ar_mu);
+    if (ar_stopping || (ar_next_shard + ar_queued_count) >= AR_MAX_SHARDS) {
+        pthread_mutex_unlock(&ar_mu);
+        return NULL;
+    }
+    if (!ar_cur) {
+        MTLBinaryArchiveDescriptor *ad = [MTLBinaryArchiveDescriptor new];
+        id<MTLBinaryArchive> fresh = [mtl newBinaryArchiveWithDescriptor:ad error:nil];
+        if (!fresh) { pthread_mutex_unlock(&ar_mu); return NULL; }
+        ArBucket *nb = calloc(1, sizeof *nb);
+        nb->ar = (void *)CFBridgingRetain(fresh);
+        ar_cur = nb;
+    }
+    ArBucket *b = ar_cur;
+    b->reserved++;
+    atomic_fetch_add(&b->writers, 1);
+    if (b->reserved >= AR_SHARD_MAX_PSOS) {
+        ar_cur = NULL;
+        b->next = NULL;
+        if (ar_save_tail) ar_save_tail->next = b; else ar_save_head = b;
+        ar_save_tail = b;
+        ar_queued_count++;
+        pthread_cond_signal(&ar_cond);
+    }
+    pthread_mutex_unlock(&ar_mu);
+    return b;
+}
+
 static id<MTLRenderPipelineState> make_render_pso(id<MTLDevice> mtl, MTLRenderPipelineDescriptor *d, NSError **e) {
     pthread_once(&ar_once, archive_init);
-    if (!ar) return [mtl newRenderPipelineStateWithDescriptor:d error:e];
-    d.binaryArchives = @[ ar ];
-    pthread_rwlock_rdlock(&ar_rw);
-    if (ar_loaded) {
+    if (!ar_enabled) return [mtl newRenderPipelineStateWithDescriptor:d error:e];
+    NSArray<id<MTLBinaryArchive>> *ro = archive_readonly_snapshot();
+    if (ro.count > 0) {
+        d.binaryArchives = ro;
         id<MTLRenderPipelineState> s = [mtl newRenderPipelineStateWithDescriptor:d options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:nil];
-        if (s) { pthread_rwlock_unlock(&ar_rw); ar_hits++; return s; }
+        if (s) { ar_hits++; return s; }
     }
     ar_misses++;
     id<MTLRenderPipelineState> s = nil;
-    if ([ar addRenderPipelineFunctionsWithDescriptor:d error:nil]) {
-        s = [mtl newRenderPipelineStateWithDescriptor:d options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:e];
-        ar_dirty++;
-        atomic_store(&ar_last_add_ns, now());
+    ArBucket *b = archive_acquire_writer(mtl);
+    if (b) {
+        id<MTLBinaryArchive> war = (__bridge id<MTLBinaryArchive>)b->ar;
+        d.binaryArchives = @[ war ];
+        if ([war addRenderPipelineFunctionsWithDescriptor:d error:nil]) {
+            s = [mtl newRenderPipelineStateWithDescriptor:d options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:e];
+            atomic_fetch_add(&b->added, 1);
+            atomic_store(&ar_last_add_ns, now());
+        }
+        atomic_fetch_sub(&b->writers, 1);
     }
-    if (!s) s = [mtl newRenderPipelineStateWithDescriptor:d error:e];
-    pthread_rwlock_unlock(&ar_rw);
+    if (!s) {
+        d.binaryArchives = nil;
+        s = [mtl newRenderPipelineStateWithDescriptor:d error:e];
+    }
     return s;
 }
 
 static id<MTLComputePipelineState> make_compute_pso(id<MTLDevice> mtl, id<MTLFunction> f, NSError **e) {
     pthread_once(&ar_once, archive_init);
-    if (!ar) return [mtl newComputePipelineStateWithFunction:f error:e];
+    if (!ar_enabled) return [mtl newComputePipelineStateWithFunction:f error:e];
     MTLComputePipelineDescriptor *cd = [MTLComputePipelineDescriptor new];
     cd.computeFunction = f;
-    cd.binaryArchives = @[ ar ];
-    pthread_rwlock_rdlock(&ar_rw);
-    if (ar_loaded) {
+    NSArray<id<MTLBinaryArchive>> *ro = archive_readonly_snapshot();
+    if (ro.count > 0) {
+        cd.binaryArchives = ro;
         id<MTLComputePipelineState> s = [mtl newComputePipelineStateWithDescriptor:cd options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:nil];
-        if (s) { pthread_rwlock_unlock(&ar_rw); ar_hits++; return s; }
+        if (s) { ar_hits++; return s; }
     }
     ar_misses++;
     id<MTLComputePipelineState> s = nil;
-    if ([ar addComputePipelineFunctionsWithDescriptor:cd error:nil]) {
-        s = [mtl newComputePipelineStateWithDescriptor:cd options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:e];
-        ar_dirty++;
-        atomic_store(&ar_last_add_ns, now());
+    ArBucket *b = archive_acquire_writer(mtl);
+    if (b) {
+        id<MTLBinaryArchive> war = (__bridge id<MTLBinaryArchive>)b->ar;
+        cd.binaryArchives = @[ war ];
+        if ([war addComputePipelineFunctionsWithDescriptor:cd error:nil]) {
+            s = [mtl newComputePipelineStateWithDescriptor:cd options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:e];
+            atomic_fetch_add(&b->added, 1);
+            atomic_store(&ar_last_add_ns, now());
+        }
+        atomic_fetch_sub(&b->writers, 1);
     }
     if (!s) s = [mtl newComputePipelineStateWithFunction:f error:e];
-    pthread_rwlock_unlock(&ar_rw);
     return s;
 }
 
