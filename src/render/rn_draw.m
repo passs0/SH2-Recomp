@@ -1566,7 +1566,7 @@ static void ctx_DispatchComputeShader(CPU *c) {
     if ((mfx_on || mfx_watch) && mfx_dispatch(cs, sh)) return;
     if (x && y && z) [X.cenc dispatchThreadgroups:MTLSizeMake(x, y, z) threadsPerThreadgroup:MTLSizeMake(sh->tg[0], sh->tg[1], sh->tg[2])];
     ndispatch++;
-    if (mfx_watch && !mfx_on) {     // FSR's pass that writes dilated depth and motion vectors, whichever variant of its shader: known by those two textures (and by FSR's constants, in mfx_note)
+    if (mfx_watch || mfx_on) {     // FSR's pass that writes dilated depth and motion vectors, whichever variant of its shader: known by those two textures (and by FSR's constants, in mfx_note)
         id<MTLTexture> d = nil, m = nil;
         for (int i = 0; i < dump_ncs; i++) if (dump_cs[i].write) { id<MTLTexture> t = dump_cs[i].t;
             if (t.pixelFormat == MTLPixelFormatR32Float) d = t; else if (t.pixelFormat == MTLPixelFormatRG16Float) m = t; }
