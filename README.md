@@ -1,6 +1,9 @@
 <p align="center"><img src="docs/logo.png" alt="SILENT HILL 2" width="256"></p>
 
-# SILENT HILL 2 Recomp
+# SILENT HILL 2 Recomp (GOG Fork)
+
+> [!IMPORTANT]
+> **Work in progress:** This fork adapts [NightSightProductions/SH2-Recomp](https://github.com/NightSightProductions/SH2-Recomp) for the **GOG** Windows release. Steam ownership checks, Steam library lookup, and Steam Play integration have been removed/replaced, **but the GOG binary SHA-256 hashes and hardcoded guest addresses in `tools/` and `src/render/` still need to be remapped against an actual GOG copy of `SHProto-Win64-Shipping.exe`**.
 
 **SILENT HILL 2 Recomp** is a native Apple Silicon port of **SILENT HILL 2** (Bloober Team / Konami, 2024), made by
 statically recompiling the original Windows release.
@@ -21,20 +24,18 @@ This is an unofficial community project. It is not affiliated with or endorsed b
   - A Mac with Apple Silicon.
   - 16 GB of memory is highly recommended as the minimum.
   - macOS 15 or later. MetalFX frame generation needs macOS 26.
-  - Your own copy of SILENT HILL 2 from Steam (the Windows release, fully updated).
-  - Steam for Mac, running and signed in to the account that owns the game.
+  - Your own copy of SILENT HILL 2 from GOG (the Windows release, fully updated).
 
 ## Installation
 
-  1. Install SILENT HILL 2 from Steam, with [NotProton](https://github.com/NotProtonNot/NotProton) (see Steam Play
-     below), [CrossOver](https://www.codeweavers.com/crossover) or Whisky, and keep Steam for Mac running and
-     signed in.
+  1. Install SILENT HILL 2 from GOG using [Heroic Games Launcher](https://heroicgameslauncher.com/),
+     [CrossOver](https://www.codeweavers.com/crossover), or Whisky (or extract the GOG offline installer).
   2. Download `SH2-Recomp-macOS.dmg` from the Releases page.
   3. Open it and run **Install SILENT HILL 2 Recomp**. The installer finds your copy of the game, checks that it
      is the supported release, and builds the game on your Mac. The build takes about 20 minutes, needs about
      5 GB of temporary disk space, an internet connection and Apple's Command Line Tools (the installer
      offers to install them).
-  4. Start **SILENT HILL 2** from Applications, or from Steam if you let the installer add it there.
+  4. Start **SILENT HILL 2** from Applications.
 
 Note: release builds are not notarized by Apple yet, so macOS blocks the installer the first time it is opened.
 To allow it, go to **System Settings > Privacy & Security** and click **Open Anyway**.
@@ -70,12 +71,12 @@ Building needs Apple's Command Line Tools with the macOS 26 SDK, Python 3, Apple
 
   1. Clone the repository with its submodule:
 
-     `git clone --recursive https://github.com/NightSightProductions/SH2-Recomp.git`
+     `git clone --recursive https://github.com/passs0/SH2-Recomp.git`
 
-  2. Build the game from your copy (Mac Steam's library and the usual Steam locations in CrossOver and Whisky
+  2. Build the game from your copy (Heroic's `~/Games/Heroic` and GOG folders in CrossOver and Whisky
      bottles are searched if no path is given):
 
-     `scripts/build.sh "/path/to/steamapps/common/SILENT HILL 2"`
+     `scripts/build.sh "/path/to/SILENT HILL 2"`
 
      This verifies the game files (`SHProto-Win64-Shipping.exe` and `tbb.dll`), translates the code
      (`make gen gen-dll`: about 3 minutes, 2.4 GB), compiles it (`make boot`: about 15 minutes on a 10-core
@@ -92,41 +93,17 @@ Building needs Apple's Command Line Tools with the macOS 26 SDK, Python 3, Apple
      The installer carries this project's source and Apple's Metal Shader Converter, and builds the game on the
      Mac it runs on, from that Mac's own copy of the game.
 
-`scripts/dev.sh [seconds]` runs the build directly on the game folder, offline from Steam, for a number of seconds,
+`scripts/dev.sh [seconds]` runs the build directly on the game folder for a number of seconds,
 and prints where the log is (`~/Library/Logs/SH2-recomp.log`).
 
-### Steam Play (optional, needs NotProton)
+Saves and settings are stored under `~/Library/Application Support/sh2-recomp`.
 
-Steam for Mac has the same compatibility-tool support as Steam on Linux, but it is switched off.
-[NotProton](https://github.com/NotProtonNot/NotProton) switches it on. With NotProton installed, the game can be
-registered with **NightSight Recomp (NSR)**, the one Steam Play tool all NightSightProductions ports share:
+## Executable check
 
-    python3 framework/tools/nsr.py add --appid 2124490 --app "$PWD/build/SILENT HILL 2.app" --pass-paths \
-        --exe 'SHProto*.exe' --force-exe SHProto/Binaries/Win64/SHProto-Win64-Shipping.exe
-
-Restart Steam, then choose it under **SILENT HILL 2 > Properties > Compatibility > Force the use of a specific
-Steam Play compatibility tool > NightSight Recomp (NSR)**. Steam then installs the Windows release in its Mac
-library, and Play on the game's own library entry starts the port, with playtime and the Steam overlay.
-
-Started by Steam, the game keeps its saves and settings in the prefix Steam made for it
-(`steamapps/compatdata/2124490/pfx/drive_c/users/steamuser/AppData/Local/SilentHill2`), which is where Steam's
-cloud puts the Windows release's saves. A run outside Steam keeps its own under
-`~/Library/Application Support/sh2-recomp`.
-
-## Steam checks
-
-The port only runs for someone who owns the game. Two things are checked every time it starts, before any of the
-game's code runs:
-
-  - **The game's executable.** `SHProto-Win64-Shipping.exe` has to be the supported Steam build, compared by its
-    SHA-256. A modified or outdated file is refused with a message. If that happens to your copy, update the game
-    and verify its files in Steam (**Properties > Installed Files > Verify integrity of game files**).
-  - **Ownership.** The Steam client is asked whether the account that is signed in has a licence for SILENT HILL 2
-    (bought, or borrowed through Steam Family Sharing). Without one, or without Steam running, the game does not
-    start and says why.
-
-Steam's own offline mode works: Steam has to be running, not connected. `scripts/dev.sh` and `SH2_STEAM_OFFLINE=1`
-keep the game itself away from Steam, but the ownership check still comes first.
+  - **The game's executable.** `SHProto-Win64-Shipping.exe` has to match the supported GOG build, compared by its
+    SHA-256. A modified or outdated file is refused with a message.
+  - **No Steam requirement.** Steam ownership checks (`steam_require_ownership`) and Steam client requirements are
+    disabled in this fork.
 
 ## Lower mesh detail
 
@@ -137,11 +114,6 @@ model. It is set with an environment variable, `RT_RN_DETAIL=low`; there is no o
   - Started from Terminal:
 
     `RT_RN_DETAIL=low "/Applications/SILENT HILL 2.app/Contents/MacOS/SilentHill2"`
-
-  - Started by Steam with the Steam Play tool, from a source checkout (this replaces the variables stored for the
-    game, so give any others on the same line; without any, the stored ones are removed):
-
-    `python3 framework/tools/nsr.py set-env --appid 2124490 RT_RN_DETAIL=low`
 
 ## Game files
 

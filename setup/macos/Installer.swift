@@ -20,22 +20,19 @@ let gameAppName = "SILENT HILL 2"   // the installed app: "SILENT HILL 2.app"
 let gameFolderMark = "SHProto.exe"   // what the game folder is known by: Unreal's launcher in its root
 let gameExePath = "SHProto/Binaries/Win64/SHProto-Win64-Shipping.exe"   // the engine's executable, the one that is translated
 let gameExeName = "SHProto-Win64-Shipping.exe"
-let steamFolder = "SILENT HILL 2"   // steamapps/common/<this>
-// SHProto-Win64-Shipping.exe of the release this project supports, as shipped, by SHA-256 (must match
+let gogFolder = "SILENT HILL 2"
+// SHProto-Win64-Shipping.exe of the GOG release this project supports, as shipped, by SHA-256 (must match
 // scripts/build.sh and the Makefile).
-let supportedReleases = [
-    "c21ae87cdd186ca22760ad7aa66973eaac2a4d9a4e437a3b42daaab08eb729bc": "Steam",
-]
+// TODO: populate with the GOG SHProto-Win64-Shipping.exe SHA-256 once remapped.
+let supportedReleases: [String: String] = [:]
 
 // MARK: - Install state
 
 final class InstallState {
     var installDir = URL(fileURLWithPath: "/Applications")
     var desktopShortcut = true
-    var steamShortcut = true
-    var steamPlay = false   // NightSight Recomp, the Steam Play tool (needs NotProton); opt-in
     var gameApp: URL?   // the game folder (contains SHProto.exe)
-    var release: String?   // "Steam", once the game folder is checked
+    var release: String?   // "GOG", once the game folder is checked
 
     let resources = Bundle.main.resourceURL!
     var sourceDir: URL { resources.appendingPathComponent("source") }
@@ -79,41 +76,22 @@ func sha256(of url: URL) -> String? {
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
 }
 
-// The game is the Windows release: look in Mac Steam's own folder (Steam for Mac downloads it once a compatibility
-// tool is chosen), then in the Steam folders of CrossOver and Whisky bottles, with the extra Steam libraries each
-// one lists in libraryfolders.vdf.
+// The game is the GOG Windows release: look in Heroic's default Games folder, then in the GOG folders of CrossOver
+// and Whisky bottles.
 func detectGame() -> URL? {
     let fm = FileManager.default
     let home = fm.homeDirectoryForCurrentUser
-    var steamDirs: [URL] = []
+    var candidates: [URL] = [
+        home.appendingPathComponent("Games/Heroic/\(gogFolder)"),
+        home.appendingPathComponent("Games/\(gogFolder)"),
+    ]
     for bottles in ["Library/Application Support/CrossOver/Bottles", "Library/Containers/com.isaacmarovitz.Whisky/Bottles"] {
         let root = home.appendingPathComponent(bottles)
         for b in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] {
             let driveC = root.appendingPathComponent(b).appendingPathComponent("drive_c")
+            candidates.append(driveC.appendingPathComponent("GOG Games/\(gogFolder)"))
             for pf in ["Program Files (x86)", "Program Files"] {
-                steamDirs.append(driveC.appendingPathComponent("\(pf)/Steam/steamapps"))
-            }
-        }
-    }
-    steamDirs.insert(home.appendingPathComponent("Library/Application Support/Steam/steamapps"), at: 0)
-    var candidates: [URL] = []
-    for steamApps in steamDirs {
-        candidates.append(steamApps.appendingPathComponent("common/\(steamFolder)"))
-        if let vdf = try? String(contentsOf: steamApps.appendingPathComponent("libraryfolders.vdf"), encoding: .utf8) {
-            for line in vdf.split(separator: "\n") {
-                let parts = line.split(separator: "\"", omittingEmptySubsequences: true)
-                    .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                if parts.count == 2, parts[0] == "path", !parts[1].hasPrefix("/") {
-                    // a Windows path (C:\\...) inside the bottle's drive_c
-                    var p = parts[1].replacingOccurrences(of: "\\\\", with: "/")
-                    if p.count > 2, p.dropFirst().hasPrefix(":") { p = String(p.dropFirst(2)) }
-                    let driveC = steamApps.deletingLastPathComponent().deletingLastPathComponent()
-                        .deletingLastPathComponent()
-                    candidates.append(driveC.appendingPathComponent(p).appendingPathComponent("steamapps/common/\(steamFolder)"))
-                } else if parts.count == 2, parts[0] == "path" {
-                    // a Mac Steam library on another drive
-                    candidates.append(URL(fileURLWithPath: parts[1]).appendingPathComponent("steamapps/common/\(steamFolder)"))
-                }
+                candidates.append(driveC.appendingPathComponent("\(pf)/GOG Galaxy/Games/\(gogFolder)"))
             }
         }
     }
@@ -197,7 +175,7 @@ final class WelcomePage: WizardPage {
         let title = label("Welcome to \(appName) Setup", bold: true, size: 16)
         title.textColor = .black
         let body = label("Setup builds a native Apple Silicon version of \(gameTitle) from your own copy of the game.\n\n" +
-                         "You need the Windows version of \(gameTitle) from Steam (downloaded with Steam for Mac, or installed with CrossOver), " +
+                         "You need the Windows version of \(gameTitle) from GOG (installed with Heroic, CrossOver, or Whisky), " +
                          "Apple's Command Line Tools (Setup will offer to install them) and an internet connection. " +
                          "Building takes about 20 to 30 minutes and needs about 5 GB of temporary disk space.\n\n" +
                          "Click Next to continue.")
@@ -287,8 +265,6 @@ final class ComponentsPage: WizardPage {
     let state: InstallState
     let game = HoverButton(checkboxWithTitle: "\(gameTitle) (Required)", target: nil, action: nil)
     let shortcut = HoverButton(checkboxWithTitle: "Desktop Shortcut", target: nil, action: nil)
-    let steam = HoverButton(checkboxWithTitle: "Add to Steam Library", target: nil, action: nil)
-    let steamPlay = HoverButton(checkboxWithTitle: "Steam Play: NSR (needs NotProton)", target: nil, action: nil)
     let desc = label("Position your mouse over a component to see its description.", size: 11)
 
     init(state: InstallState) {
@@ -301,17 +277,8 @@ final class ComponentsPage: WizardPage {
         shortcut.action = #selector(changed)
         game.onHover = { [weak self] in self?.desc.stringValue = "Builds the game from your copy of \(gameTitle) and installs it" }
         shortcut.onHover = { [weak self] in self?.desc.stringValue = "Place a shortcut for the game onto the Desktop" }
-        steam.state = state.steamShortcut ? .on : .off
-        steam.target = self
-        steam.action = #selector(changed)
-        steam.onHover = { [weak self] in self?.desc.stringValue = "Add the game to your Steam for Mac library, so it can be started from Steam (Steam restarts once)" }
 
-        steamPlay.state = state.steamPlay ? .on : .off
-        steamPlay.target = self
-        steamPlay.action = #selector(changed)
-        steamPlay.onHover = { [weak self] in self?.desc.stringValue = "For NotProton users: Steam's own \(gameTitle) entry starts this port. Restart Steam, then choose NightSight Recomp (NSR) under Properties > Compatibility." }
-
-        let list = NSStackView(views: [game, shortcut, steam, steamPlay])
+        let list = NSStackView(views: [game, shortcut])
         list.orientation = .vertical
         list.alignment = .leading
         list.spacing = 8
@@ -336,7 +303,7 @@ final class ComponentsPage: WizardPage {
                                   $0.topAnchor.constraint(equalTo: content.topAnchor, constant: 4)] }
     }
 
-    @objc func changed(_ sender: NSButton) { state.desktopShortcut = shortcut.state == .on; state.steamShortcut = steam.state == .on; state.steamPlay = steamPlay.state == .on }
+    @objc func changed(_ sender: NSButton) { state.desktopShortcut = shortcut.state == .on }
 }
 
 // Locates and verifies the user's copy of the game.
@@ -349,7 +316,7 @@ final class GameFilesPage: WizardPage {
 
     init(state: InstallState) {
         self.state = state
-        let top = label("Choose the game folder from your Steam installation of \(gameTitle) (the Windows version): the folder " +
+        let top = label("Choose the game folder from your GOG installation of \(gameTitle) (the Windows version): the folder " +
                         "that contains \(gameFolderMark). It is only read: Setup translates the game's code on this Mac, and " +
                         "\(appName) loads the game data from this location. A copy found on this Mac is filled in; use Browse… to choose a different one.")
         let box = NSBox()
@@ -389,7 +356,7 @@ final class GameFilesPage: WizardPage {
         }
         guard let sha = sha256(of: gameExecutable(app)), let release = supportedReleases[sha] else {
             alert.messageText = "This copy of the game is not supported."
-            alert.informativeText = "\(appName) is built for the current Steam release of \(gameTitle) for Windows. " +
+            alert.informativeText = "\(appName) is built for the supported GOG release of \(gameTitle) for Windows. " +
                                     "Make sure the game is fully downloaded and updated, and has not been modified."
             alert.runModal()
             return false
@@ -584,18 +551,6 @@ final class Installation {
             }
         }
 
-        if state.steamShortcut {
-            log("Adding \(gameAppName) to the Steam library")
-            _ = try? runTool("/usr/bin/python3", [source.appendingPathComponent("tools/steam_shortcut.py").path, "--app", app.path, "--restart-steam"], quiet: true)
-        }
-
-        if state.steamPlay {
-            log("Registering with NightSight Recomp, the Steam Play tool")
-            let nsr = source.appendingPathComponent("framework/tools/nsr.py").path
-            _ = try? runTool("/usr/bin/python3", [nsr, "install"], quiet: true)
-            _ = try? runTool("/usr/bin/python3", [nsr, "add"] + nsrGameArgs + ["--app", app.path], quiet: true)
-        }
-
         // The translated code is only needed while building.
         log("Removing temporary build files")
         try? fm.removeItem(at: work)
@@ -604,16 +559,8 @@ final class Installation {
     }
 }
 
-// NightSight Recomp (framework/tools/nsr.py), the Steam Play tool all NightSightProductions ports share: Steam's
-// SILENT HILL 2 entry starts this port when the user picks it, which needs NotProton to switch on Steam for Mac's
-// compatibility tools.
-let steamAppID = "2124490"
-// (Steam starts the game through SHProto.exe, Unreal's launcher: any SHProto exe starts the app, always on the engine's own)
-let nsrGameArgs = ["--appid", steamAppID, "--pass-paths", "--exe", "SHProto*.exe", "--force-exe", gameExePath]
-
-// Removes the app, the desktop shortcut, the game's NightSight Recomp entry (the tool itself stays: other games may
-// use it) and the build cache. Saved games and settings (~/Library/Application Support/sh2-recomp, and the Steam
-// Cloud folder) are kept.
+// Removes the app, the desktop shortcut, and the build cache. Saved games and settings
+// (~/Library/Application Support/sh2-recomp) are kept.
 func uninstall(window: NSWindow) {
     let fm = FileManager.default
     let apps = ["/Applications", fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
@@ -641,9 +588,6 @@ func uninstall(window: NSWindow) {
             }
         }
         try? fm.removeItem(at: fm.homeDirectoryForCurrentUser.appendingPathComponent("Desktop/\(gameAppName)"))
-        if let nsr = Bundle.main.resourceURL?.appendingPathComponent("source/framework/tools/nsr.py").path {
-            _ = try? runTool("/usr/bin/python3", [nsr, "remove", "--appid", steamAppID], quiet: true)
-        }
         try? fm.removeItem(at: InstallState.workDir)
         let done = NSAlert()
         done.messageText = "\(gameTitle) was successfully removed from your computer."

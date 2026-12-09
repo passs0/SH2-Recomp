@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Builds the port from YOUR copy of SILENT HILL 2 (2024, the Windows release from Steam). Nothing from the game is
+# Builds the port from YOUR copy of SILENT HILL 2 (2024, the Windows release from GOG). Nothing from the game is
 # stored in this repository: everything is generated locally from your install, and the app reads the game data from
 # your install at run time.
 #
@@ -17,20 +17,25 @@ EXE_REL="SHProto/Binaries/Win64/SHProto-Win64-Shipping.exe"
 TBB_REL="SHProto/Binaries/Win64/tbb.dll"
 find_game() {
     local c b
-    c="$HOME/Library/Application Support/Steam/steamapps/common/SILENT HILL 2"
-    [[ -f "$c/$EXE_REL" ]] && { echo "$c"; return; }
-    for b in "$HOME/Library/Application Support/CrossOver/Bottles/"*/drive_c \
-             "$HOME/Library/Containers/com.isaacmarovitz.Whisky/Bottles/"*/drive_c; do
-        c="$b/Program Files (x86)/Steam/steamapps/common/SILENT HILL 2"
+    for c in "$HOME/Games/Heroic/SILENT HILL 2" \
+             "$HOME/Games/SILENT HILL 2"; do
         [[ -f "$c/$EXE_REL" ]] && { echo "$c"; return; }
     done
+    for b in "$HOME/Library/Application Support/CrossOver/Bottles/"*/drive_c \
+             "$HOME/Library/Containers/com.isaacmarovitz.Whisky/Bottles/"*/drive_c; do
+        for c in "$b/GOG Games/SILENT HILL 2" \
+                 "$b/Program Files (x86)/GOG Galaxy/Games/SILENT HILL 2" \
+                 "$b/Program Files/GOG Galaxy/Games/SILENT HILL 2"; do
+            [[ -f "$c/$EXE_REL" ]] && { echo "$c"; return; }
+        done
+    done
 }
-GAME="${1:-$(find_game)}"
+GAME="${1:-$(find_game || true)}"
 [[ -n "$GAME" ]] || die "the game was not found. Pass the folder that contains SHProto.exe"
 
-# The release this project is written against (the Makefile checks the exe's hash again before translating).
-SHA_EXE=c21ae87cdd186ca22760ad7aa66973eaac2a4d9a4e437a3b42daaab08eb729bc
-SHA_TBB=6fbb72516c91fd1085e0e9df6988c53b3e75cff5e42214920493356d8ba8745f
+# TODO: populate with the GOG release SHA-256 hashes after inspecting and remapping the GOG binary.
+SHA_EXE=""
+SHA_TBB=""
 
 step 1 "Checking requirements"
 for t in clang make python3 codesign ar; do
@@ -44,7 +49,12 @@ for pair in "$EXE_REL:$SHA_EXE" "$TBB_REL:$SHA_TBB"; do
     f="${pair%%:*}"; want="${pair##*:}"
     [[ -f "$GAME/$f" ]] || die "$f was not found in: $GAME"
     sha="$(sha_of "$f")"
-    [[ "$sha" == "$want" ]] || die "$f is not from the supported Steam release (SHA-256 $sha). Make sure the game is fully updated and not modified."
+    if [[ -n "$want" ]]; then
+        [[ "$sha" == "$want" ]] || die "$f is not from the supported GOG release (SHA-256 $sha). Make sure the game is fully updated and not modified."
+    else
+        echo "warning: $f SHA-256 not pinned yet (got $sha); remap addresses in tools/ and src/render/ before translating" >&2
+        [[ "${SKIP_EXE_CHECK:-0}" == "1" ]] || die "GOG binary hashes/addresses are not configured yet (pass SKIP_EXE_CHECK=1 only when testing remapping)"
+    fi
 done
 
 step 3 "Preparing the translator"

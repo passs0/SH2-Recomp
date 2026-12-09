@@ -19,9 +19,9 @@ GAME_SRC  = src/game.c
 NATIVE    = tools/native.txt
 PATCHES   = tools/patches.txt
 
-# The one build of the exe that the addresses in tools/ and src/render are written against: the Steam release,
-# build 17080069 (PE timestamp 2025-01-21; plain .text, no SteamStub or Denuvo sections).
-SHA_STEAM = c21ae87cdd186ca22760ad7aa66973eaac2a4d9a4e437a3b42daaab08eb729bc
+# The GOG build of the exe that the addresses in tools/ and src/render will be mapped against.
+# TODO: populate SHA_GOG after inspecting the GOG SHProto-Win64-Shipping.exe and remapping addresses.
+SHA_GOG ?=
 
 # the native Metal renderer, and the game's DLLs that contain code the exe links against, translated as modules
 EXTRA_LIBS_FORCE = $(BUILD)/librender.a $(BUILD)/libtbb.a
@@ -110,6 +110,12 @@ $(foreach p,$(WWISE_PLUGINS),$(eval $(call WWISE_RULE,$(word 1,$(subst :, ,$(p))
 # Translating with another build's addresses would replace the wrong functions: refuse an unknown exe.
 gen: check-exe
 check-exe:
-	@sha=$$(shasum -a 256 "$(GAME_EXE)" 2>/dev/null | cut -d' ' -f1); \
-	 [ "$$sha" = $(SHA_STEAM) ] || { echo "error: $(GAME_EXE) is not the supported Steam release of SHProto-Win64-Shipping.exe (SHA-256 $$sha)" >&2; exit 1; }
+	@if [ "$(SKIP_EXE_CHECK)" = "1" ]; then \
+		echo "warning: skipping exe SHA-256 check (SKIP_EXE_CHECK=1)"; \
+	elif [ -z "$(SHA_GOG)" ]; then \
+		echo "error: SHA_GOG is not set in Makefile yet; remap tools/ and src/render/ against your GOG $(GAME_EXE) first (or pass SKIP_EXE_CHECK=1)" >&2; exit 1; \
+	else \
+		sha=$$(shasum -a 256 "$(GAME_EXE)" 2>/dev/null | cut -d' ' -f1); \
+		[ "$$sha" = "$(SHA_GOG)" ] || { echo "error: $(GAME_EXE) is not the supported GOG release of SHProto-Win64-Shipping.exe (SHA-256 $$sha)" >&2; exit 1; }; \
+	fi
 .PHONY: check-exe
