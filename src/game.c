@@ -1,7 +1,35 @@
 // SILENT HILL 2 (2024, GOG) settings for the game-agnostic runtime (see framework/runtime/game.h).
 #include "game.h"
+#include <limits.h>
+#include <mach-o/dyld.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/resource.h>
+#include <unistd.h>
 #include <CoreFoundation/CoreFoundation.h>
+
+// If the game data is bundled inside <App>.app/Contents/Resources/game, use it automatically.
+__attribute__((constructor)) static void bundled_game_dir(void) {
+    char exe[PATH_MAX], dir[PATH_MAX], probe[PATH_MAX], cfg[PATH_MAX];
+    uint32_t n = sizeof exe;
+    if (_NSGetExecutablePath(exe, &n) != 0) return;
+    char *slash = strrchr(exe, '/');
+    if (!slash) return;
+    *slash = 0; // Contents/MacOS
+    slash = strrchr(exe, '/');
+    if (!slash) return;
+    *slash = 0; // Contents
+    snprintf(dir, sizeof dir, "%s/Resources/game", exe);
+    snprintf(probe, sizeof probe, "%s/SHProto/Binaries/Win64/SHProto-Win64-Shipping.exe", dir);
+    if (access(probe, R_OK) != 0) return;
+    setenv("SH2_GAME_DIR", dir, 1);
+    const char *home = getenv("HOME");
+    if (home) {
+        snprintf(cfg, sizeof cfg, "%s/Library/Application Support/sh2-recomp/game-dir.txt", home);
+        unlink(cfg);
+    }
+}
 
 // An app started from Finder gets 256 file descriptors; Unreal keeps its pak and IoStore containers open.
 __attribute__((constructor)) static void raise_file_limit(void) {
