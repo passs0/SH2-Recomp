@@ -12,8 +12,8 @@
 #define GA_GET_PLAYER_CONTROLLER       0x144aefde0ull   // UGameplayStatics::GetPlayerController(WorldContextObject, PlayerIndex)
 #define GA_HEALTH_COMP_STATIC_CLASS    0x14290c050ull   // USHCharacterPlayHealthComponent::StaticClass()
 #define GA_ITEMS_COMP_STATIC_CLASS     0x142912d40ull   // USHCharacterPlayItemsComponent::StaticClass()
-#define OFF_VIEWPORT_WORLD             0x78             // UGameViewportClient::World
 #define OFF_PC_CHARACTER               0x368            // AController::Character (verified via UGameplayStatics::execGetPlayerCharacter)
+#define VOFF_VIEWPORT_GET_WORLD        0x188            // UGameViewportClient::GetWorld()
 #define VOFF_ACTOR_GET_COMP_BY_CLASS   0x6b0            // AActor::GetComponentByClass(UClass*)
 #define OFF_DISABLE_DAMAGE_FX          0x171            // USHCharacterPlayHealthComponent::bDisableReceiveDamageEffects
 #define OFF_GOD_MODE                   0x172            // USHCharacterPlayHealthComponent::bGodMode (cannot die)
@@ -98,20 +98,75 @@ static void update_menu_state(int idx, int on) {
     });
 }
 
-static uint64_t get_player_component(CPU *c, uint64_t static_class_fn) {
+static void show_toast(const char *msg) {
+    NSString *text = [NSString stringWithUTF8String:msg];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static NSPanel *panel;
+        static NSTextField *label;
+        static NSTimer *timer;
+        if (!panel) {
+            panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(24, 0, 260, 36)
+                                               styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                                 backing:NSBackingStoreBuffered
+                                                   defer:NO];
+            panel.level = NSScreenSaverWindowLevel;
+            panel.opaque = NO;
+            panel.backgroundColor = [NSColor clearColor];
+            panel.ignoresMouseEvents = YES;
+            panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+            NSVisualEffectView *bg = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 260, 36)];
+            bg.material = NSVisualEffectMaterialHUDWindow;
+            bg.state = NSVisualEffectStateActive;
+            bg.wantsLayer = YES;
+            bg.layer.cornerRadius = 10;
+            label = [NSTextField labelWithString:@""];
+            label.frame = NSMakeRect(14, 8, 232, 20);
+            label.textColor = [NSColor whiteColor];
+            label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+            [bg addSubview:label];
+            panel.contentView = bg;
+        }
+        label.stringValue = text;
+        [label sizeToFit];
+        CGFloat w = label.frame.size.width + 28;
+        NSScreen *scr = [NSApp keyWindow].screen ?: [NSScreen mainScreen];
+        NSRect sf = scr ? scr.frame : NSMakeRect(0, 0, 1440, 900);
+        [panel setFrame:NSMakeRect(sf.origin.x + 24, sf.origin.y + sf.size.height - 64, w, 36) display:YES];
+        panel.contentView.frame = NSMakeRect(0, 0, w, 36);
+        label.frame = NSMakeRect(14, 8, w - 28, 20);
+        [panel orderFrontRegardless];
+        [timer invalidate];
+        timer = [NSTimer scheduledTimerWithTimeInterval:2.2 repeats:NO block:^(NSTimer *t) {
+            [panel orderOut:nil];
+        }];
+    });
+}
+
+static uint64_t get_player_component(CPU *c, uint64_t static_class_fn, const char *tag) {
     uint64_t engine = rd64(GA_GENGINE);
     uint64_t view = engine ? rd64(engine + 0x9a0) : 0;
-    uint64_t world = view ? rd64(view + OFF_VIEWPORT_WORLD) : 0;
-    if (!world) return 0;
-    uint64_t pc_args[2] = { world, 0 };
-    uint64_t pc = guest_call(c, GA_GET_PLAYER_CONTROLLER, 2, pc_args);
-    uint64_t pawn = pc ? rd64(pc + OFF_PC_CHARACTER) : 0;
-    if (!pawn) return 0;
-    uint64_t cls = guest_call(c, static_class_fn, 0, NULL);
-    uint64_t get_comp = rd64(rd64(pawn) + VOFF_ACTOR_GET_COMP_BY_CLASS);
-    if (!cls || !get_comp) return 0;
-    uint64_t comp_args[2] = { pawn, cls };
-    return guest_call(c, get_comp, 2, comp_args);
+    uint64_t get_world = view ? rd64(rd64(view) + VOFF_VIEWPORT_GET_WORLD) : 0;
+    uint64_t world = get_world ? guest_call(c, get_world, 1, &view) : 0;
+    uint64_t pc = 0, pawn = 0, cls = 0, comp = 0;
+    if (world) {
+        uint64_t pc_args[2] = { world, 0 };
+        pc = guest_call(c, GA_GET_PLAYER_CONTROLLER, 2, pc_args);
+        pawn = pc ? rd64(pc + OFF_PC_CHARACTER) : 0;
+    }
+    if (pawn) {
+        cls = guest_call(c, static_class_fn, 0, NULL);
+        uint64_t get_comp = rd64(rd64(pawn) + VOFF_ACTOR_GET_COMP_BY_CLASS);
+        if (cls && get_comp) {
+            uint64_t comp_args[2] = { pawn, cls };
+            comp = guest_call(c, get_comp, 2, comp_args);
+        }
+    }
+    if (!comp) {
+        RN_LOG("cheat %s: failed (engine=%llx view=%llx world=%llx pc=%llx pawn=%llx cls=%llx)\n",
+               tag, (unsigned long long)engine, (unsigned long long)view, (unsigned long long)world,
+               (unsigned long long)pc, (unsigned long long)pawn, (unsigned long long)cls);
+    }
+    return comp;
 }
 
 void rn_cheats_tick(CPU *c) {
@@ -146,10 +201,11 @@ void rn_cheats_tick(CPU *c) {
             rn_cvar_set(c, "r.Lumen.DiffuseIndirect.Allow", on ? "0" : "1");
             rn_cvar_set(c, "r.Lumen.Reflections.Allow", on ? "0" : "1");
             update_menu_state(idx, on);
+            show_toast(on ? "Low Mesh Detail: ON" : "Low Mesh Detail: OFF");
             RN_LOG("cheat Low Mesh Detail: %s\n", on ? "ON" : "OFF");
         } else if (idx == CHEAT_GOD) {
-            uint64_t comp = get_player_component(c, GA_HEALTH_COMP_STATIC_CLASS);
-            if (!comp) { RN_LOG("cheat God Mode: player not in-game yet\n"); continue; }
+            uint64_t comp = get_player_component(c, GA_HEALTH_COMP_STATIC_CLASS, "God Mode");
+            if (!comp) { show_toast("God Mode: not in-game yet"); continue; }
             uint8_t next = !rd8(comp + OFF_GOD_MODE);
             wr8(comp + OFF_DISABLE_DAMAGE_FX, next);
             wr8(comp + OFF_GOD_MODE, next);
@@ -157,14 +213,16 @@ void rn_cheats_tick(CPU *c) {
             wr8(comp + OFF_CANT_TOUCH_THIS, next);
             g_cheats[idx].state = next;
             update_menu_state(idx, next);
+            show_toast(next ? "God Mode: ON" : "God Mode: OFF");
             RN_LOG("cheat God Mode: %s\n", next ? "ON" : "OFF");
         } else if (idx == CHEAT_AMMO) {
-            uint64_t comp = get_player_component(c, GA_ITEMS_COMP_STATIC_CLASS);
-            if (!comp) { RN_LOG("cheat Unlimited Ammo: player not in-game yet\n"); continue; }
+            uint64_t comp = get_player_component(c, GA_ITEMS_COMP_STATIC_CLASS, "Unlimited Ammo");
+            if (!comp) { show_toast("Unlimited Ammo: not in-game yet"); continue; }
             uint8_t next = !rd8(comp + OFF_UNLIMITED_AMMO);
             wr8(comp + OFF_UNLIMITED_AMMO, next);
             g_cheats[idx].state = next;
             update_menu_state(idx, next);
+            show_toast(next ? "Unlimited Ammo: ON" : "Unlimited Ammo: OFF");
             RN_LOG("cheat Unlimited Ammo: %s\n", next ? "ON" : "OFF");
         }
     }

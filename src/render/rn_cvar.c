@@ -18,6 +18,7 @@
 enum { MANAGER_FIND = 0xb8, VARIABLE_SET = 0x80, VARIABLE_GET_INT = 0x90, SET_BY_CONSOLE = 0x09000000, SET_BY_GAME = 0x02000000 };
 
 static void wide(uint16_t *to, const char *from, size_t n) { size_t i = 0; for (; from[i] && i + 1 < n; i++) to[i] = (uint8_t)from[i]; to[i] = 0; }
+static int get_int(CPU *c, uint64_t var) { uint64_t a[1] = { var }; return (int)(int32_t)guest_call(c, rd64(rd64(var) + VARIABLE_GET_INT), 1, a); }
 
 void rn_cvar_set(CPU *c, const char *name, const char *value) {
     static uint16_t wn[128], wv[128];       // guest code reads them: memory is identity-mapped
@@ -28,8 +29,10 @@ void rn_cvar_set(CPU *c, const char *name, const char *value) {
     uint64_t var = mgr ? guest_call(c, rd64(rd64(mgr) + MANAGER_FIND), 3, a) : 0;
     if (!var) { RN_LOG("console variable %s: the engine has none of that name\n", name); return; }
     uint64_t b[3] = { var, G(wv), SET_BY_CONSOLE };
+    wr16(var + 0x1a, 0);
     guest_call(c, rd64(rd64(var) + VARIABLE_SET), 3, b);
-    RN_LOG("console variable %s = %s\n", name, value);
+    wr16(var + 0x1a, 0);
+    RN_LOG("console variable %s = %s (readback %d)\n", name, value, get_int(c, var));
 }
 static void set(CPU *c, const char *name, const char *value) { rn_cvar_set(c, name, value); }
 
@@ -39,7 +42,6 @@ static uint64_t find(CPU *c, const char *name) {
     uint64_t a[3] = { mgr, G(wn), 0 };
     return guest_call(c, rd64(rd64(mgr) + MANAGER_FIND), 3, a);
 }
-static int get_int(CPU *c, uint64_t var) { uint64_t a[1] = { var }; return (int)(int32_t)guest_call(c, rd64(rd64(var) + VARIABLE_GET_INT), 1, a); }
 static void set_var(CPU *c, uint64_t var, int v, uint32_t by) {
     static uint16_t wv[16]; char t[16]; snprintf(t, sizeof t, "%d", v); wide(wv, t, 16);
     uint64_t b[3] = { var, G(wv), by };
