@@ -21,7 +21,7 @@ __attribute__((constructor)) static void bundled_game_dir(void) {
     if (!slash) return;
     *slash = 0; // Contents
     snprintf(dir, sizeof dir, "%s/Resources/game", exe);
-    snprintf(probe, sizeof probe, "%s/SHProto/Binaries/Win64/SHProto-Win64-Shipping.exe", dir);
+    snprintf(probe, sizeof probe, "%s/SHProto/Content/Paks", dir);
     if (access(probe, R_OK) != 0) return;
     setenv("SH2_GAME_DIR", dir, 1);
     const char *home = getenv("HOME");
@@ -70,6 +70,7 @@ const RtGame rt_game = {
     .cloud_prefix = NULL,
     .computer_name = "MAC",
     .pick_folder_msg = "Choose your GOG SILENT HILL 2 game folder: the one that contains SHProto.exe.",
+    .image = "game.rimg",
     // Unreal reads LOCALAPPDATA and friends for its Saved folder, and drives the cursor itself
     .windows_env = 1,
     .win32_cursors = 1,

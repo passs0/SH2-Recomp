@@ -47,7 +47,7 @@ LDFLAGS += -mmacosx-version-min=$(MACOS_MIN)
 # The installer brings its own copy (prebuilt/metal-shaderconverter, see setup/macos/build_installer.sh). The app
 # carries the library in Contents/Frameworks, so it runs on a Mac that does not have the converter installed.
 MSC ?= $(if $(wildcard prebuilt/metal-shaderconverter/include),prebuilt/metal-shaderconverter,/usr/local)
-LDFLAGS += -L$(MSC)/lib -lmetalirconverter -Wl,-rpath,@executable_path/../Frameworks -Wl,-rpath,$(abspath $(MSC))/lib -lc++ -framework MetalFX
+LDFLAGS += -L$(MSC)/lib -lmetalirconverter -Wl,-rpath,@executable_path/../Frameworks -Wl,-rpath,$(abspath $(MSC))/lib -lc++ -framework MetalFX -lz
 APP_FLAGS += --lib $(MSC)/lib/libmetalirconverter.dylib
 # The DirectX Shader Compiler (github.com/microsoft/DirectXShaderCompiler; the Vulkan SDK installs it in /usr/local):
 # src/render/rn_dxil_fix.mm is compiled against its header and opens its library for the shaders that carry a wave
@@ -119,3 +119,7 @@ check-exe:
 		[ "$$sha" = "$(SHA_GOG)" ] || { echo "error: $(GAME_EXE) is not the supported GOG release of SHProto-Win64-Shipping.exe (SHA-256 $$sha)" >&2; exit 1; }; \
 	fi
 .PHONY: check-exe
+
+pack-image:
+	python3 tools/pack_image.py "$(GAME_EXE)" "$(BUILD)/$(APP_FILE).app/Contents/Resources/game.rimg"
+.PHONY: pack-image
