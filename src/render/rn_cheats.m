@@ -13,7 +13,7 @@
 #define GA_HEALTH_COMP_STATIC_CLASS    0x14290c050ull   // USHCharacterPlayHealthComponent::StaticClass()
 #define GA_ITEMS_COMP_STATIC_CLASS     0x142912d40ull   // USHCharacterPlayItemsComponent::StaticClass()
 #define OFF_VIEWPORT_WORLD             0x78             // UGameViewportClient::World
-#define OFF_PC_CHARACTER               0x2f0            // APlayerController::Character
+#define OFF_PC_CHARACTER               0x368            // AController::Character (verified via UGameplayStatics::execGetPlayerCharacter)
 #define VOFF_ACTOR_GET_COMP_BY_CLASS   0x6b0            // AActor::GetComponentByClass(UClass*)
 #define OFF_DISABLE_DAMAGE_FX          0x171            // USHCharacterPlayHealthComponent::bDisableReceiveDamageEffects
 #define OFF_GOD_MODE                   0x172            // USHCharacterPlayHealthComponent::bGodMode (cannot die)
