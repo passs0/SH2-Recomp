@@ -241,12 +241,12 @@ static void chosen_resolution(CPU *c) {
 }
 static void apply_tuning(CPU *c) {
     apply(c, "r.Streaming.PoolSize=1536,"
-             "r.Shadow.Virtual.Enable=0,r.Shadow.MaxResolution=1024,r.Shadow.CSM.MaxCascades=3,r.Shadow.DistanceScale=0.8,"
-             "r.Lumen.ScreenProbeGather.DownsampleFactor=32,r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution=16,"
-             "r.Lumen.Reflections.DownsampleFactor=2,r.LumenScene.Radiosity.ProbeSpacing=8,"
-             "r.VolumetricFog.GridPixelSize=16,r.VolumetricFog.GridSizeZ=64,"
-             "r.LensFlareQuality=0,r.BloomQuality=3,r.AmbientOcclusionLevels=1,"
-             "r.StaticMeshLODDistanceScale=2.0,foliage.LODDistanceScale=0.5,r.SkeletalMeshLODBias=1");
+             "r.Shadow.Virtual.Enable=0,r.Shadow.MaxResolution=512,r.Shadow.CSM.MaxCascades=2,r.Shadow.DistanceScale=0.6,"
+             "r.Lumen.ScreenProbeGather.DownsampleFactor=64,r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution=16,"
+             "r.Lumen.Reflections.Allow=0,r.LumenScene.Radiosity.ProbeSpacing=8,"
+             "r.VolumetricFog.GridPixelSize=32,r.VolumetricFog.GridSizeZ=32,"
+             "r.LensFlareQuality=0,r.BloomQuality=2,r.AmbientOcclusionLevels=0,r.DepthOfFieldQuality=0,r.MotionBlurQuality=0,"
+             "r.StaticMeshLODDistanceScale=2.5,foliage.LODDistanceScale=0.4,r.SkeletalMeshLODBias=1");
 }
 static void rhi_Tick(CPU *c) {
     static int done, ticks;

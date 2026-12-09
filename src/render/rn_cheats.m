@@ -13,8 +13,9 @@
 #define GA_HEALTH_COMP_STATIC_CLASS    0x14290c050ull   // USHCharacterPlayHealthComponent::StaticClass()
 #define GA_ITEMS_COMP_STATIC_CLASS     0x142912d40ull   // USHCharacterPlayItemsComponent::StaticClass()
 #define OFF_PC_CHARACTER               0x368            // AController::Character (verified via UGameplayStatics::execGetPlayerCharacter)
+#define OFF_CHAR_HEALTH_COMP           0x6b8            // ASHCharacterPlay::Health (verified in FObjectPropertyParams 0x14668b970)
+#define OFF_CHAR_ITEMS_COMP            0x6c0            // ASHCharacterPlay::Items (verified in FObjectPropertyParams 0x14668b9c0)
 #define VOFF_VIEWPORT_GET_WORLD        0x188            // UGameViewportClient::GetWorld()
-#define VOFF_ACTOR_GET_COMP_BY_CLASS   0x6b0            // AActor::GetComponentByClass(UClass*)
 #define OFF_DISABLE_DAMAGE_FX          0x171            // USHCharacterPlayHealthComponent::bDisableReceiveDamageEffects
 #define OFF_GOD_MODE                   0x172            // USHCharacterPlayHealthComponent::bGodMode (cannot die)
 #define OFF_NOT_EVERYBODY_HURTS        0x173            // USHCharacterPlayHealthComponent::bNotEverybodyHurts
@@ -142,29 +143,22 @@ static void show_toast(const char *msg) {
     });
 }
 
-static uint64_t get_player_component(CPU *c, uint64_t static_class_fn, const char *tag) {
+static uint64_t get_player_component(CPU *c, uint64_t member_offset, const char *tag) {
     uint64_t engine = rd64(GA_GENGINE);
     uint64_t view = engine ? rd64(engine + 0x9a0) : 0;
     uint64_t get_world = view ? rd64(rd64(view) + VOFF_VIEWPORT_GET_WORLD) : 0;
     uint64_t world = get_world ? guest_call(c, get_world, 1, &view) : 0;
-    uint64_t pc = 0, pawn = 0, cls = 0, comp = 0;
+    uint64_t pc = 0, pawn = 0, comp = 0;
     if (world) {
         uint64_t pc_args[2] = { world, 0 };
         pc = guest_call(c, GA_GET_PLAYER_CONTROLLER, 2, pc_args);
         pawn = pc ? rd64(pc + OFF_PC_CHARACTER) : 0;
     }
-    if (pawn) {
-        cls = guest_call(c, static_class_fn, 0, NULL);
-        uint64_t get_comp = rd64(rd64(pawn) + VOFF_ACTOR_GET_COMP_BY_CLASS);
-        if (cls && get_comp) {
-            uint64_t comp_args[2] = { pawn, cls };
-            comp = guest_call(c, get_comp, 2, comp_args);
-        }
-    }
+    if (pawn) comp = rd64(pawn + member_offset);
     if (!comp) {
-        RN_LOG("cheat %s: failed (engine=%llx view=%llx world=%llx pc=%llx pawn=%llx cls=%llx)\n",
+        RN_LOG("cheat %s: failed (engine=%llx view=%llx world=%llx pc=%llx pawn=%llx)\n",
                tag, (unsigned long long)engine, (unsigned long long)view, (unsigned long long)world,
-               (unsigned long long)pc, (unsigned long long)pawn, (unsigned long long)cls);
+               (unsigned long long)pc, (unsigned long long)pawn);
     }
     return comp;
 }
@@ -204,7 +198,7 @@ void rn_cheats_tick(CPU *c) {
             show_toast(on ? "Low Mesh Detail: ON" : "Low Mesh Detail: OFF");
             RN_LOG("cheat Low Mesh Detail: %s\n", on ? "ON" : "OFF");
         } else if (idx == CHEAT_GOD) {
-            uint64_t comp = get_player_component(c, GA_HEALTH_COMP_STATIC_CLASS, "God Mode");
+            uint64_t comp = get_player_component(c, OFF_CHAR_HEALTH_COMP, "God Mode");
             if (!comp) { show_toast("God Mode: not in-game yet"); continue; }
             uint8_t next = !rd8(comp + OFF_GOD_MODE);
             wr8(comp + OFF_DISABLE_DAMAGE_FX, next);
@@ -216,7 +210,7 @@ void rn_cheats_tick(CPU *c) {
             show_toast(next ? "God Mode: ON" : "God Mode: OFF");
             RN_LOG("cheat God Mode: %s\n", next ? "ON" : "OFF");
         } else if (idx == CHEAT_AMMO) {
-            uint64_t comp = get_player_component(c, GA_ITEMS_COMP_STATIC_CLASS, "Unlimited Ammo");
+            uint64_t comp = get_player_component(c, OFF_CHAR_ITEMS_COMP, "Unlimited Ammo");
             if (!comp) { show_toast("Unlimited Ammo: not in-game yet"); continue; }
             uint8_t next = !rd8(comp + OFF_UNLIMITED_AMMO);
             wr8(comp + OFF_UNLIMITED_AMMO, next);
