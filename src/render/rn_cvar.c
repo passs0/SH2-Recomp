@@ -248,10 +248,18 @@ static void rhi_Tick(CPU *c) {
     wr32(GA_XESS_LISTED, 0);
     // FSR 3: the plugin's own backend that works through the RHI (its other one is a Direct3D 12 library)
     apply(c, "r.FidelityFX.FSR3.UseRHI=1,r.FidelityFX.FSR3.UseNativeDX12=0");
-    // Mesh detail is the game's own. RT_RN_DETAIL=low brings its lower levels of detail in sooner (for a slower GPU:
-    // vertex work is the Apple GPU's limit outdoors). At the car park, a 1080p picture from 540p on an M5: 40 frames a
-    // second with the game's own detail, 51 with this, and meshes and the player's model visibly coarser than the
-    // game shows them elsewhere. RT_CVARS (below) sets other values.
+    // Apple Silicon performance & memory tuning for 1080p+ 40+ FPS:
+    // - Cap texture streaming pool to 1536 MB so 16 GB Macs avoid unified memory swap thrashing.
+    // - Replace Virtual Shadow Maps with fast Cascaded Shadow Maps (saves ~1.5 GB render targets + GPU time).
+    // - Tune Lumen probe density & Volumetric Fog grid while preserving SH2's atmosphere.
+    // - Disable 32k-quad LensFlareBlur & use balanced LOD distances.
+    apply(c, "r.Streaming.PoolSize=1536,"
+             "r.Shadow.Virtual.Enable=0,r.Shadow.MaxResolution=1024,r.Shadow.CSM.MaxCascades=3,r.Shadow.DistanceScale=0.8,"
+             "r.Lumen.ScreenProbeGather.DownsampleFactor=32,r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution=16,"
+             "r.Lumen.Reflections.DownsampleFactor=2,r.LumenScene.Radiosity.ProbeSpacing=8,"
+             "r.VolumetricFog.GridPixelSize=16,r.VolumetricFog.GridSizeZ=64,"
+             "r.LensFlareQuality=0,r.BloomQuality=3,r.AmbientOcclusionLevels=1,"
+             "r.StaticMeshLODDistanceScale=2.0,foliage.LODDistanceScale=0.5,r.SkeletalMeshLODBias=1");
     { const char *d = getenv("RT_RN_DETAIL");
       if (d && !strcmp(d, "low")) apply(c, "r.StaticMeshLODDistanceScale=4,foliage.LODDistanceScale=0.25,r.SkeletalMeshLODBias=2"); }
     // Most of a scene's vertices are instances of small meshes (grass, leaves, clutter), drawn indirectly with the

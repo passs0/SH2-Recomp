@@ -140,9 +140,11 @@ void rn_cheats_tick(CPU *c) {
         if (idx == CHEAT_LOW_DETAIL) {
             g_cheats[idx].state = !g_cheats[idx].state;
             int on = g_cheats[idx].state;
-            rn_cvar_set(c, "r.StaticMeshLODDistanceScale", on ? "4" : "1");
-            rn_cvar_set(c, "foliage.LODDistanceScale", on ? "0.25" : "1");
-            rn_cvar_set(c, "r.SkeletalMeshLODBias", on ? "2" : "0");
+            rn_cvar_set(c, "r.StaticMeshLODDistanceScale", on ? "4" : "2.0");
+            rn_cvar_set(c, "foliage.LODDistanceScale", on ? "0.25" : "0.5");
+            rn_cvar_set(c, "r.SkeletalMeshLODBias", on ? "2" : "1");
+            rn_cvar_set(c, "r.Lumen.DiffuseIndirect.Allow", on ? "0" : "1");
+            rn_cvar_set(c, "r.Lumen.Reflections.Allow", on ? "0" : "1");
             update_menu_state(idx, on);
             RN_LOG("cheat Low Mesh Detail: %s\n", on ? "ON" : "OFF");
         } else if (idx == CHEAT_GOD) {

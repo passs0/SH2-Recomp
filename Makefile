@@ -38,10 +38,10 @@ MACOS_MIN = 15.0
 # The translated game is 94 MB of x86 code: debug info for it alone would take tens of GB of objects. The generated
 # code is built without -g (GEN_DEBUG=-g1 or -g brings it back for a debugging session).
 GEN_DEBUG ?=
-GEN_CFLAGS = -O2 $(GEN_DEBUG) $(ARCH) -mmacosx-version-min=$(MACOS_MIN) $(GEN_WARN) -I$(FW)/runtime
+GEN_CFLAGS = -O3 $(GEN_DEBUG) $(ARCH) -mmacosx-version-min=$(MACOS_MIN) $(GEN_WARN) -I$(FW)/runtime
 include $(FW)/recomp.mk
-CFLAGS := $(filter-out -O1 -g,$(CFLAGS)) -O2
-LDFLAGS += -mmacosx-version-min=$(MACOS_MIN)
+CFLAGS := $(filter-out -O1 -g,$(CFLAGS)) -O3
+LDFLAGS += -mmacosx-version-min=$(MACOS_MIN) -Wl,-dead_strip
 # Apple's Metal Shader Converter (developer.apple.com/metal/shader-converter): the game's shaders are DXIL, and
 # src/render/rn_shader.m converts them with its library. Its installer puts it in /usr/local.
 # The installer brings its own copy (prebuilt/metal-shaderconverter, see setup/macos/build_installer.sh). The app
@@ -67,7 +67,7 @@ APP_FLAGS += --no-vulkan
 RENDER_SRC = $(wildcard src/render/*.m) $(wildcard src/render/*.c) $(wildcard src/render/*.mm)
 RENDER_OBJ = $(patsubst %,$(BUILD)/render/%.o,$(notdir $(RENDER_SRC)))
 RENDER_HDR = $(wildcard src/render/*.h) $(FW_HDR)
-RENDER_CFLAGS = $(CFLAGS) -O2 -Isrc/render -I$(MSC)/include -Wall -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable \
+RENDER_CFLAGS = $(CFLAGS) -O3 -Isrc/render -I$(MSC)/include -Wall -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable \
                 -Werror=implicit-function-declaration
 $(BUILD)/render/%.m.o: src/render/%.m $(RENDER_HDR)
 	@mkdir -p $(dir $@)
@@ -76,7 +76,7 @@ $(BUILD)/render/%.m.o: src/render/%.m $(RENDER_HDR)
 $(BUILD)/render/%.mm.o: src/render/%.mm $(RENDER_HDR)
 	@mkdir -p $(dir $@)
 	@[ -f $(DXC)/include/dxc/dxcapi.h ] || { echo "error: the DirectX Shader Compiler's header was not found in $(DXC)/include/dxc (it comes with the Vulkan SDK, or set DXC=<its prefix>)" >&2; exit 1; }
-	$(CXX) -std=c++17 -O2 -arch arm64 -mmacosx-version-min=$(MACOS_MIN) -I$(DXC)/include -I$(MSC)/include -DRN_DXC_LIB='"$(abspath $(DXC))/lib/libdxcompiler.dylib"' -Wno-everything -c $< -o $@
+	$(CXX) -std=c++17 -O3 -arch arm64 -mmacosx-version-min=$(MACOS_MIN) -I$(DXC)/include -I$(MSC)/include -DRN_DXC_LIB='"$(abspath $(DXC))/lib/libdxcompiler.dylib"' -Wno-everything -c $< -o $@
 $(BUILD)/render/%.c.o: src/render/%.c $(RENDER_HDR)
 	@mkdir -p $(dir $@)
 	$(CC) $(RENDER_CFLAGS) -c $< -o $@
