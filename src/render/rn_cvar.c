@@ -238,7 +238,8 @@ static void chosen_resolution(CPU *c) {
 }
 static void rhi_Tick(CPU *c) {
     static int done;
-    timed(c); chosen_resolution(c);
+    extern void rn_cheats_tick(CPU *c);
+    timed(c); chosen_resolution(c); rn_cheats_tick(c);
     if (done) { metalfx(c); hdr_device(c); return; }
     done = 1;
     // The game's graphics menu lists an upscaler by an answer it caches (F_141215a90: TSR, FSR 1, FSR, DLSS, XeSS).
