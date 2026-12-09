@@ -1,7 +1,7 @@
-# Instruction patches for SHProto-Win64-Shipping.exe (Steam build 17080069), applied by the translator (make gen).
+# Instruction patches for SHProto-Win64-Shipping.exe (GOG 1.0.10 build 79785), applied by the translator (make gen).
 # Each line: guest address, then C that replaces that instruction (C.<reg> names, as the translator emits).
-# FTextLocalizationResource::LoadFromArchive (F_142c84270): each text as it is loaded goes by rn_text_fix (src/render/rn_cvar.c),
-# which names MetalFX where the game's texts name DLSS. 142c847d4: mov rcx, [rsi] (the text of an entry, an FString *);
-# 142c84902: mov ecx, 0x20 (older files: the FString just read, at rsp+0x50). guest code is called: on a stack below this function's.
-0x142c847d4 R_rcx = (uint64_t)(rd64((uint64_t)(R_rsi))); { extern void rn_text_fix(CPU *, uint64_t); uint64_t keep = C.rsp; C.rsp = R_rsp - 0x400; rn_text_fix(&C, R_rcx); C.rsp = keep; }
-0x142c84902 { extern void rn_text_fix(CPU *, uint64_t); uint64_t keep = C.rsp; C.rsp = R_rsp - 0x400; rn_text_fix(&C, R_rsp + 0x50); C.rsp = keep; } R_rcx = (uint32_t)((uint32_t)0x20ull);
+# FTextLocalizationResource::LoadFromArchive (F_142c85a70): each text as it is loaded goes by rn_text_fix (src/render/rn_cvar.c),
+# which names MetalFX where the game's texts name DLSS. 142c85fd4: mov rcx, [rsi] (the text of an entry, an FString *);
+# 142c86102: mov ecx, 0x20 (older files: the FString just read, at rsp+0x50). guest code is called: on a stack below this function's.
+0x142c85fd4 R_rcx = (uint64_t)(rd64((uint64_t)(R_rsi))); { extern void rn_text_fix(CPU *, uint64_t); uint64_t keep = C.rsp; C.rsp = R_rsp - 0x400; rn_text_fix(&C, R_rcx); C.rsp = keep; }
+0x142c86102 { extern void rn_text_fix(CPU *, uint64_t); uint64_t keep = C.rsp; C.rsp = R_rsp - 0x400; rn_text_fix(&C, R_rsp + 0x50); C.rsp = keep; } R_rcx = (uint32_t)((uint32_t)0x20ull);

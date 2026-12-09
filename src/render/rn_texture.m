@@ -10,7 +10,7 @@ enum { TD_FLAGS = 0x00, TD_EXTENT = 0x20, TD_DEPTH = 0x28, TD_ARRAY = 0x2a, TD_M
 enum { TEXF_RENDER_TARGET = 1 << 0, TEXF_RESOLVE_TARGET = 1 << 1, TEXF_DEPTH_STENCIL = 1 << 2, TEXF_SRGB = 1 << 4, TEXF_UAV = 1 << 17 };
 enum { DIM_2D, DIM_2D_ARRAY, DIM_3D, DIM_CUBE, DIM_CUBE_ARRAY };
 // FPixelFormatInfo (0x30 bytes): GPixelFormats[EPixelFormat]
-#define GA_PIXEL_FORMATS 0x147e06760ull
+#define GA_PIXEL_FORMATS 0x147e077e0ull
 enum { PFI_BLOCK_X = 0x0c, PFI_BLOCK_Y = 0x10, PFI_BLOCK_Z = 0x14, PFI_BLOCK_BYTES = 0x18, PFI_PLATFORM = 0x24 };
 
 static _Atomic uint64_t ntextures, bytes;

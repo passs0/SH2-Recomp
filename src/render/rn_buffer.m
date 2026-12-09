@@ -119,27 +119,27 @@ static void unlock(CPU *c, int bottom) {
     t->offset = offset; t->size = size;
     if (bottom) { rn_buffer_token(G(t)); return; }       // UnlockBuffer_BottomOfPipe: this is the place
     if (!rn_on_encoding_thread()) lock_stat[1]++;
-    // FRHICommandListBase (as FDynamicRHI::RHIEndRenderQuery_TopOfPipe adds its command, 0x143fbec40): commands come
-    // from the list's memory stack (top at +0x48, end at +0x50; 0x142ce1500 gets it a new chunk) and are linked
+    // FRHICommandListBase (as FDynamicRHI::RHIEndRenderQuery_TopOfPipe adds its command): commands come
+    // from the list's memory stack (top at +0x48, end at +0x50; 0x142ce2d00 gets it a new chunk) and are linked
     // through the pointer at +8. A command: vtable (ExecuteAndDestruct first), next, then its own fields.
     static uint64_t vt[2];
-    if (!vt[0]) { vt[1] = 0x140b5ff20ull; vt[0] = rt_host_fn(copy_command, "buffer copy command"); }
+    if (!vt[0]) { vt[1] = 0x140b60060ull; vt[0] = rt_host_fn(copy_command, "buffer copy command"); }
     uint64_t list = A1, top = (rd64(list + 0x48) + 7) & ~7ull;
     if (top + 0x18 > rd64(list + 0x50)) {
         uint64_t a[2] = { list + 0x48, 0x20 };
-        guest_call(c, 0x142ce1500ull, 2, a);
+        guest_call(c, 0x142ce2d00ull, 2, a);
         top = (rd64(list + 0x48) + 7) & ~7ull;
     }
     wr64(list + 0x48, top + 0x18);
     wr64(rd64(list + 8), top); wr64(list + 8, top + 8);
     wr64(top + 8, 0); wr64(top + 0x10, G(t)); wr64(top, G(vt));
     // With the engine's RHI thread, every flush of the immediate command list leaves a "fence candidate" on it, and
-    // what empties them is FRHICommandListImmediate::RHIThreadFence(true) (0x143fc0ba0), which the base class's
-    // RHIUnlockBuffer calls here (0x143fc1015). Left out, the list grows by hundreds a frame and each flush copies it.
-    if (list == 0x14825dbf8ull && rd8(0x14825e1f1ull) && rd32(list + 0x1e0)) {
+    // what empties them is FRHICommandListImmediate::RHIThreadFence(true) (0x143fc23d0), which the base class's
+    // RHIUnlockBuffer calls here. Left out, the list grows by hundreds a frame and each flush copies it.
+    if (list == 0x14825ee78ull && rd8(0x14825f471ull) && rd32(list + 0x1e0)) {
         uint64_t ref[2] = { 0, 0 }, a[3] = { list, G(ref), 1 };
-        guest_call(c, 0x143fc0ba0ull, 3, a);
-        if (ref[0] && __atomic_fetch_sub((uint32_t *)PTR(ref[0] + 0x38), 1, __ATOMIC_SEQ_CST) == 1) { uint64_t d[1] = { ref[0] }; guest_call(c, 0x142be2b20ull, 1, d); }
+        guest_call(c, 0x143fc23d0ull, 3, a);
+        if (ref[0] && __atomic_fetch_sub((uint32_t *)PTR(ref[0] + 0x38), 1, __ATOMIC_SEQ_CST) == 1) { uint64_t d[1] = { ref[0] }; guest_call(c, 0x142be4320ull, 1, d); }
     }
 }
 static void rhi_UnlockBuffer(CPU *c) { unlock(c, 0); }

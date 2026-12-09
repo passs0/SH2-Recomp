@@ -10,11 +10,11 @@
 #include <stdio.h>
 #include <string.h>
 
-#define GA_CONSOLE_MANAGER 0x148062148ull      // IConsoleManager::Singleton
-#define GA_XESS_LISTED 0x147d0b514ull           // the menu's cached "XeSS can be chosen" (-1 not asked yet, 0, 1)
-#define GA_CONSOLE_MANAGER_CREATE 0x142c0cbe0ull // IConsoleManager::SetupSingleton
-#define GA_DLSS_FG_LISTED 0x147d0b51cull        // and its "DLSS frame generation can be chosen"
-#define GA_DLSS_LISTED 0x147d0b50cull           // and its "DLSS can be chosen"
+#define GA_CONSOLE_MANAGER 0x1480633c8ull      // IConsoleManager::Singleton
+#define GA_XESS_LISTED 0x147d0c514ull           // the menu's cached "XeSS can be chosen" (-1 not asked yet, 0, 1)
+#define GA_CONSOLE_MANAGER_CREATE 0x142c0e3e0ull // IConsoleManager::SetupSingleton
+#define GA_DLSS_FG_LISTED 0x147d0c51cull        // and its "DLSS frame generation can be chosen"
+#define GA_DLSS_LISTED 0x147d0c50cull           // and its "DLSS can be chosen"
 enum { MANAGER_FIND = 0xb8, VARIABLE_SET = 0x80, VARIABLE_GET_INT = 0x90, SET_BY_CONSOLE = 0x09000000, SET_BY_GAME = 0x02000000 };
 
 static void wide(uint16_t *to, const char *from, size_t n) { size_t i = 0; for (; from[i] && i + 1 < n; i++) to[i] = (uint8_t)from[i]; to[i] = 0; }
@@ -56,7 +56,6 @@ static void set_var(CPU *c, uint64_t var, int v, uint32_t by) {
 // Sets are made with the game's own priority, so that its later choice of FSR or none is not refused.
 // The game's texts (rn_text_fix is called for each as the localisation files are read: tools/patches.txt): MetalFX for DLSS.
 // str: an FString (TCHAR *Data; int32 Num, Max; Num counts the 0 at the end)
-#define GA_FMEMORY_MALLOC 0x142bbe5d0ull
 static int has(const uint16_t *t, int n, const char *w) {     // where in t (n characters) w begins, or -1
     int l = (int)strlen(w);
     for (int i = 0; i + l <= n; i++) { int k = 0; while (k < l && t[i + k] == (uint8_t)w[k]) k++; if (k == l) return i; }
@@ -126,11 +125,11 @@ static void metalfx(CPU *c) {
     wr32(GA_DLSS_FG_LISTED, 1);
     if (!looked_fg) { looked_fg = 1; dlssg = find(c, "r.Streamline.DLSSG.Enable"); fi = find(c, "r.FidelityFX.FI.Enabled"); RN_LOG("MetalFX: r.Streamline.DLSSG.Enable %s, r.FidelityFX.FI.Enabled %s\n", dlssg ? "found" : "missing", fi ? "found" : "missing"); }
     const char *ff = getenv("RT_RN_FRAMEGEN");
-    // The menu's Frame Generation choice is the byte the game keeps at 0x147fca891; applying the settings (F_141218fa0)
-    // leaves at 0x147d0b4f8 which kind is on: 1 with DLSS (the preset GFXSettingsAdv_DLSSFG_On), 2 with FSR 3
+    // The menu's Frame Generation choice is the byte the game keeps at 0x147fcb911; applying the settings (F_1412190b0)
+    // leaves at 0x147d0c4f8 which kind is on: 1 with DLSS (the preset GFXSettingsAdv_DLSSFG_On), 2 with FSR 3
     // (GFXSettingsAdv_FSR3FI_On), -1 none. With DLSS chosen the game gets no further than asking for its DLSS module, so
     // the kind stays -1 and no console variable changes: the menu's choice itself is what counts while MetalFX upscales.
-    int choice = rd8(0x147fca891ull), kind = (int32_t)rd32(0x147d0b4f8ull), up = rd8(0x147fca89cull);
+    int choice = rd8(0x147fcb911ull), kind = (int32_t)rd32(0x147d0c4f8ull), up = rd8(0x147fcb91cull);
     static int was_choice = -9, was_kind = -9, was_up = -9;
     if (choice != was_choice || kind != was_kind || up != was_up) {
         RN_LOG("frame generation: the menu's choice %d, kind in use %d, upscaler %d (r.Streamline.DLSSG.Enable %d, r.FidelityFX.FI.Enabled %d)\n",
@@ -203,10 +202,10 @@ static void timed(CPU *c) {
 static void hdr_device(CPU *c) {
     // RT_RN_HDR_FORCE=<frames>: the game's own UGameUserSettings::EnableHDRDisplayOutput(true, 1000) after that many ticks (a test)
     { static int n; const char *f = getenv("RT_RN_HDR_FORCE");
-      if (f && ++n == atoi(f)) { uint64_t eng = rd64(0x1482d09b8ull), g[1] = { eng }, st = eng ? guest_call(c, 0x145087550ull, 1, g) : 0;
-          if (st) { uint64_t a[3] = { st, 1, 1000 }; guest_call(c, 0x144b2a0a0ull, 3, a); RN_LOG("HDR forced on through the game's settings\n"); } } }
+      if (f && ++n == atoi(f)) { uint64_t eng = rd64(0x1482d1c38ull), g[1] = { eng }, st = eng ? guest_call(c, 0x145088d80ull, 1, g) : 0;
+          if (st) { uint64_t a[3] = { st, 1, 1000 }; guest_call(c, 0x144b2b8e0ull, 3, a); RN_LOG("HDR forced on through the game's settings\n"); } } }
     static uint64_t dev, gamut; static int was = -1;
-    int on = rd8(0x14825e375ull) && rd8(0x14825e374ull);     // GRHISupportsHDROutput, the cached IsHDREnabled
+    int on = rd8(0x14825f5f5ull) && rd8(0x14825f5f4ull);     // GRHISupportsHDROutput, the cached IsHDREnabled
     if (!dev) { dev = find(c, "r.HDR.Display.OutputDevice"); gamut = find(c, "r.HDR.Display.ColorGamut"); }
     if (!dev || !gamut) return;
     static int frames;
@@ -220,16 +219,16 @@ static void hdr_device(CPU *c) {
 // The resolution chosen in the game's options, when the game is borderless: with HDR on it always is, at the
 // monitor's size, and the choice changes nothing (as on Windows, where the desktop's size is the picture's). Here the
 // desktop is emulated anyway, so it takes the chosen size and the game is asked to size its window again.
-// FSystemResolution (GSystemResolution 0x147ee69b8: ResX, ResY, WindowMode, bForceRefresh), as its console variable
-// sink F_1450a3660 leaves it; the sink's own call is repeated: GEngine->GameViewport->ViewportFrame->ResizeFrame.
+// FSystemResolution (GSystemResolution 0x147ee7a38: ResX, ResY, WindowMode, bForceRefresh), as its console variable
+// sink leaves it; the sink's own call is repeated: GEngine->GameViewport->ViewportFrame->ResizeFrame.
 static void chosen_resolution(CPU *c) {
     extern void display_set_desktop(uint32_t, uint32_t); extern void display_sizes(uint32_t s[4]);
     static int off = -1; if (off < 0) off = getenv("RT_RN_KEEP_DESKTOP") != NULL;
-    uint32_t w = rd32(0x147ee69b8ull), h = rd32(0x147ee69bcull), mode = rd32(0x147ee69c0ull), s[4];
+    uint32_t w = rd32(0x147ee7a38ull), h = rd32(0x147ee7a3cull), mode = rd32(0x147ee7a40ull), s[4];
     if (off || mode != 1 || w < 640 || h < 360) return;      // EWindowMode::WindowedFullscreen
     display_sizes(s);
     if (!s[2] || (w == s[0] && h == s[1]) || w > s[2] || h > s[3]) return;
-    uint64_t engine = rd64(0x1482d09b8ull), view = engine ? rd64(engine + 0x9a0) : 0, frame = view ? rd64(view + 0xf0) : 0;
+    uint64_t engine = rd64(0x1482d1c38ull), view = engine ? rd64(engine + 0x9a0) : 0, frame = view ? rd64(view + 0xf0) : 0;
     if (!frame) return;
     RN_LOG("resolution %ux%u chosen in a borderless window: the desktop was %ux%u\n", w, h, s[0], s[1]);
     display_set_desktop(w, h);

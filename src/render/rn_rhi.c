@@ -156,30 +156,30 @@ static void rhi_globals(void) {
 #define W(addr, bytes, value, is_or) if (bytes == 1) wr8(addr, is_or ? rd8(addr) | (value) : (value)); else wr32(addr, value);
 #include "pixel_formats.h"
 #undef W
-    wr8(0x147e06998ull, (rd8(0x147e06998ull) & ~2) | 1);   // PF_DepthStencil: Supported, not bIs24BitUnormDepthStencil (it is D32 S8)
-    { extern int rn_display_hdr(void); wr8(0x14825e375ull, rn_display_hdr() ? 1 : 0); }   // GRHISupportsHDROutput (rn_viewport.m)
-    wr8(0x14825e238ull, 1);            // GRHISupportsMultithreading
-    wr8(0x14825e266ull, 1);            // GRHISupportsMultithreadedResources
-    wr8(0x14825e258ull, 1);            // GSupportsSeparateRenderTargetBlendState
-    wr32(0x147e27e68ull, 16384);       // GMaxTextureDimensions
-    wr32(0x147e27e8cull, 16384);       // GMaxCubeTextureDimensions
-    wr32(0x147e27dfcull, 2048);        // GMaxTextureArrayLayers
-    wr8(0x14825e373ull, 1);            // GRHISupportsMSAADepthSampleAccess
-    wr32(0x147e27de0ull, 15);          // GMaxTextureMipCount
-    wr32(0x147e27e60ull, 16384);       // GMaxShadowDepthBufferSizeX
-    wr32(0x147e27e64ull, 16384);       // GMaxShadowDepthBufferSizeY
-    wr8(0x14825e38full, 1);            // GRHISupportsArrayIndexFromAnyShader
-    for (int i = 0; i < 3; i++) wr32(0x14825bab8ull + 4 * i, 0xffff);   // GRHIMaxDispatchThreadGroupsPerDimension
-    wr8(0x14825e26cull, 1);            // GRHISupportsRawViewsForAnyBuffer
-    wr8(0x14825e395ull, 1);            // GRHISupportsMapWriteNoOverwrite
-    wr8(0x147e27e18ull, 18);           // GRHIHDRDisplayOutputFormat: PF_A2B10G10R10 (HDR10), as the D3D12 RHI sets it (the engine's default is PF_FloatRGBA, scRGB)
+    wr8(0x147e07a18ull, (rd8(0x147e07a18ull) & ~2) | 1);   // PF_DepthStencil: Supported, not bIs24BitUnormDepthStencil (it is D32 S8)
+    { extern int rn_display_hdr(void); wr8(0x14825f5f5ull, rn_display_hdr() ? 1 : 0); }   // GRHISupportsHDROutput (rn_viewport.m)
+    wr8(0x14825f4b8ull, 1);            // GRHISupportsMultithreading
+    wr8(0x14825f4e6ull, 1);            // GRHISupportsMultithreadedResources
+    wr8(0x14825f4d8ull, 1);            // GSupportsSeparateRenderTargetBlendState
+    wr32(0x147e28ee8ull, 16384);       // GMaxTextureDimensions
+    wr32(0x147e28f0cull, 16384);       // GMaxCubeTextureDimensions
+    wr32(0x147e28e7cull, 2048);        // GMaxTextureArrayLayers
+    wr8(0x14825f5f3ull, 1);            // GRHISupportsMSAADepthSampleAccess
+    wr32(0x147e28e60ull, 15);          // GMaxTextureMipCount
+    wr32(0x147e28ee0ull, 16384);       // GMaxShadowDepthBufferSizeX
+    wr32(0x147e28ee4ull, 16384);       // GMaxShadowDepthBufferSizeY
+    wr8(0x14825f60full, 1);            // GRHISupportsArrayIndexFromAnyShader
+    for (int i = 0; i < 3; i++) wr32(0x14825cd38ull + 4 * i, 0xffff);   // GRHIMaxDispatchThreadGroupsPerDimension
+    wr8(0x14825f4ecull, 1);            // GRHISupportsRawViewsForAnyBuffer
+    wr8(0x14825f615ull, 1);            // GRHISupportsMapWriteNoOverwrite
+    wr8(0x147e28e98ull, 18);           // GRHIHDRDisplayOutputFormat: PF_A2B10G10R10 (HDR10), as the D3D12 RHI sets it (the engine's default is PF_FloatRGBA, scRGB)
     if (getenv("RT_RN_RHI_THREAD") && atoi(getenv("RT_RN_RHI_THREAD"))) {
-        wr8(0x14825e370ull, 1);        // GRHISupportsRHIThread: the engine runs the context's commands on a thread of their own
+        wr8(0x14825f5f0ull, 1);        // GRHISupportsRHIThread: the engine runs the context's commands on a thread of their own
         // GSupportsParallelOcclusionQueries: without it the render thread stops the RHI thread (StallRHIThread,
         // a spin) for as long as it fetches the last frame's occlusion queries, a third of its time
-        wr8(0x14825e262ull, 1);
+        wr8(0x14825f4e2ull, 1);
     }
-    wr8(0x14825e390ull, 1);            // GRHISupportsPipelineFileCache: the engine precompiles the game's recorded pipelines at start-up
+    wr8(0x14825f610ull, 1);            // GRHISupportsPipelineFileCache: the engine precompiles the game's recorded pipelines at start-up
 }
 
 // ---- the D3D12 module's entry points (tools/native.txt) ----

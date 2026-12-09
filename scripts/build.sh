@@ -33,9 +33,9 @@ find_game() {
 GAME="${1:-$(find_game || true)}"
 [[ -n "$GAME" ]] || die "the game was not found. Pass the folder that contains SHProto.exe"
 
-# TODO: populate with the GOG release SHA-256 hashes after inspecting and remapping the GOG binary.
-SHA_EXE=""
-SHA_TBB=""
+# GOG 1.0.10 (build 79785) release hashes (the Makefile checks the exe's hash again before translating).
+SHA_EXE=0ed4160d735a0f5ec44530e0a5979eee8c1c1bc12f447eb9bf1b20e2db6daf2c
+SHA_TBB=6fbb72516c91fd1085e0e9df6988c53b3e75cff5e42214920493356d8ba8745f
 
 step 1 "Checking requirements"
 for t in clang make python3 codesign ar; do

@@ -848,7 +848,7 @@ static id<MTLTexture> rn_typed_view(RnBufferView *v, id<MTLBuffer> mb, int write
     if (v->typed && ((__bridge id<MTLTexture>)v->typed).buffer != mb) { rn_release_later(v->typed); v->typed = NULL; }   // the buffer was renamed or transferred
     if (!v->typed) {
         MTLPixelFormat pf = (MTLPixelFormat)rn_metal_format(v->format, 0);
-        uint64_t info = 0x147e06760ull + 0x30ull * v->format; uint32_t bytes = rd32(info + 0x18);   // GPixelFormats[].BlockBytes
+        uint64_t info = 0x147e077e0ull + 0x30ull * v->format; uint32_t bytes = rd32(info + 0x18);   // GPixelFormats[].BlockBytes
         if (!pf || !bytes || mb.length <= v->offset) return nil;
         NSUInteger n = (mb.length - v->offset) / bytes;
         MTLTextureDescriptor *d = [MTLTextureDescriptor textureBufferDescriptorWithPixelFormat:pf width:n ? n : 1
@@ -1629,10 +1629,10 @@ static void clear_uav(uint64_t uav, double v[4], const uint32_t raw[4]) {
         id<MTLBuffer> mb = (__bridge id<MTLBuffer>)br->obj;
         // the element: the view's format gives its size (4 bytes for a structured or raw buffer); raw holds the four
         // components as the engine passed them (floats for a float clear)
-        uint32_t eb = bv->format ? rd32(0x147e06760ull + 0x30ull * bv->format + 0x18) : 4;
+        uint32_t eb = bv->format ? rd32(0x147e077e0ull + 0x30ull * bv->format + 0x18) : 4;
         uint8_t el[16]; memcpy(el, raw, 16);
         if (eb != 1 && eb != 2 && eb != 4 && eb != 8 && eb != 16) eb = 4;
-        if (eb == 8 && bv->format && rd32(0x147e06760ull + 0x30ull * bv->format + 0x1c) == 4) { for (int i = 0; i < 4; i++) memcpy(el + 2 * i, &raw[i], 2); }   // four 16-bit components
+        if (eb == 8 && bv->format && rd32(0x147e077e0ull + 0x30ull * bv->format + 0x1c) == 4) { for (int i = 0; i < 4; i++) memcpy(el + 2 * i, &raw[i], 2); }   // four 16-bit components
         int same = 1; for (uint32_t i = 1; i < eb; i++) if (el[i] != el[0]) same = 0;
         NSUInteger len = mb.length - (bv->offset < mb.length ? bv->offset : 0), at = mb.length - len;
         if (same) {
@@ -1660,7 +1660,7 @@ static void ctx_CopyTexture(CPU *c) {
     if (st.sampleCount != dt.sampleCount) return;
     int32_t size[3], sp[3], dp[3]; memcpy(size, PTR(info), 12); memcpy(sp, PTR(info + 12), 12); memcpy(dp, PTR(info + 24), 12);
     uint32_t ss = rd32(info + 0x24), dsl = rd32(info + 0x28), nsl = rd32(info + 0x2c), sm = rd32(info + 0x30), dm = rd32(info + 0x34), nm = rd32(info + 0x38);
-    uint64_t si = 0x147e06760ull + 0x30ull * sr->format, di = 0x147e06760ull + 0x30ull * dr->format;      // GPixelFormats[]: BlockSizeX, Y, BlockBytes
+    uint64_t si = 0x147e077e0ull + 0x30ull * sr->format, di = 0x147e077e0ull + 0x30ull * dr->format;      // GPixelFormats[]: BlockSizeX, Y, BlockBytes
     uint32_t sbx = rd32(si + 0x0c), dbx = rd32(di + 0x0c), dby = rd32(di + 0x10), sbytes = rd32(si + 0x18), dbytes = rd32(di + 0x18);
     end_pass();
     id<MTLBlitCommandEncoder> blit = [rn_cmd() blitCommandEncoder];

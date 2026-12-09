@@ -49,7 +49,7 @@ const RtGame rt_game = {
     .guest_cwd = 1,
     .steam_offline_logged_off = 1,
     .offline_no_http = 1,
-    // TODO: set to the GOG SHProto-Win64-Shipping.exe SHA-256 once the GOG binary is remapped.
-    .exe_sha256 = NULL,
+    // GOG 1.0.10 (build 79785), matching SHA_GOG in the Makefile.
+    .exe_sha256 = "0ed4160d735a0f5ec44530e0a5979eee8c1c1bc12f447eb9bf1b20e2db6daf2c",
     .steam_require_ownership = 0,
 };

@@ -15,7 +15,7 @@ extern uint64_t rt_last_surface_hwnd;
 
 typedef struct { uint64_t rhi; uint64_t hwnd; void *layer; uint32_t w, h, format; int fullscreen; uint64_t presents; uint64_t back; uint32_t back_format; int hdr; } Viewport;   // back: the back buffer, an FRHITexture *
 static Viewport viewports[8];
-enum { GA_IAT_GETWINDOWLONGW = 0x145e422e0ull, GA_IAT_GETCLIENTRECT = 0x145e42358ull, GA_IAT_SETWINDOWPOS = 0x145e423e0ull };   // the game's own imports of user32
+enum { GA_IAT_GETWINDOWLONGW = 0x145e432e0ull, GA_IAT_GETCLIENTRECT = 0x145e43358ull, GA_IAT_SETWINDOWPOS = 0x145e433e0ull };   // the game's own imports of user32
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 id<MTLCommandBuffer> rn_cmd(void);
 void rn_cmd_commit(id<CAMetalDrawable> present, int wait);
@@ -32,7 +32,7 @@ static Viewport *find(uint64_t rhi) {
 // tonemapper writes for the display: PQ-encoded Rec. 2020 into a 10-bit back buffer (HDR10), or linear Rec. 709 where
 // 1.0 is 80 nits into a 16-bit float one (scRGB). The layer shows either as extended dynamic range content.
 // RT_RN_HDR=0: never; =1: also on a display that reports no HDR.
-enum { GA_RHI_SUPPORTS_HDR_OUTPUT = 0x14825e375, GA_RHI_IS_HDR_ENABLED = 0x14825e374 };
+enum { GA_RHI_SUPPORTS_HDR_OUTPUT = 0x14825f5f5, GA_RHI_IS_HDR_ENABLED = 0x14825f5f4 };
 int rn_display_hdr(void) {
     const char *e = getenv("RT_RN_HDR");
     if (e) return atoi(e) != 0;
@@ -43,18 +43,18 @@ int rn_display_hdr(void) {
 // RT_RN_HDR_PROBE=1: what the game's own checks for its HDR option answer, once, some presents in
 static void hdr_probe(CPU *c) {
     static int n; if (!getenv("RT_RN_HDR_PROBE") || ++n != 600) return;
-    uint64_t a[1] = { (uint64_t)-1 }; uint64_t any = guest_call(c, 0x141215ec0ull, 1, a) & 0xff;
-    a[0] = 0; uint64_t first = guest_call(c, 0x141215ec0ull, 1, a) & 0xff;
-    uint32_t count = rd32(0x147fca8c0ull); uint64_t list = rd64(0x147fca8b8ull);
+    uint64_t a[1] = { (uint64_t)-1 }; uint64_t any = guest_call(c, 0x141215fd0ull, 1, a) & 0xff;
+    a[0] = 0; uint64_t first = guest_call(c, 0x141215fd0ull, 1, a) & 0xff;
+    uint32_t count = rd32(0x147fcb940ull); uint64_t list = rd64(0x147fcb938ull);
     RN_LOG("HDR probe: the game's check says %llu for any monitor, %llu for monitor 0; its list has %u\n", (unsigned long long)any, (unsigned long long)first, count);
     for (uint32_t i = 0; i < count && i < 4 && list; i++) { uint64_t e = list + 0x58ull * i;
         RN_LOG("HDR probe:   monitor %u: %d,%d..%d,%d primary %u, name length %u\n", i, (int)rd32(e + 0x30), (int)rd32(e + 0x34), (int)rd32(e + 0x38), (int)rd32(e + 0x3c), rd8(e + 0x50), rd32(e + 8)); }
-    { static uint8_t dm[0x80]; memset(dm, 0, sizeof dm); uint64_t r[1] = { G(dm) }; guest_call(c, 0x142f2a2a0ull, 1, r);
+    { static uint8_t dm[0x80]; memset(dm, 0, sizeof dm); uint64_t r[1] = { G(dm) }; guest_call(c, 0x142f2baa0ull, 1, r);
       RN_LOG("HDR probe: the engine's display metrics built now: %ux%u, %u monitors; the object the game asks is %llx (the RHI is %llx), the application %llx\n",
-             rd32(G(dm)), rd32(G(dm) + 4), rd32(G(dm) + 0x10), (unsigned long long)rd64(0x14825e3e0ull), (unsigned long long)rn_null, (unsigned long long)rd64(0x14818bfc0ull));
-      wr8(0x147fca5fbull, 0); guest_call(c, 0x141219d90ull, 0, r);
-      RN_LOG("HDR probe: the game's list built again has %u\n", rd32(0x147fca8c0ull)); }
-    uint64_t eng = rd64(0x1482d09b8ull), g[1] = { eng }, set = eng ? guest_call(c, 0x145087550ull, 1, g) : 0;
+             rd32(G(dm)), rd32(G(dm) + 4), rd32(G(dm) + 0x10), (unsigned long long)rd64(0x14825f660ull), (unsigned long long)rn_null, (unsigned long long)rd64(0x14818d240ull));
+      wr8(0x147fcb67bull, 0); guest_call(c, 0x141219ea0ull, 0, r);
+      RN_LOG("HDR probe: the game's list built again has %u\n", rd32(0x147fcb940ull)); }
+    uint64_t eng = rd64(0x1482d1c38ull), g[1] = { eng }, set = eng ? guest_call(c, 0x145088d80ull, 1, g) : 0;
     if (set) { uint64_t fn = rd64(rd64(set) + 0x340), s1[1] = { set };
         RN_LOG("HDR probe: settings %llx, its check is the function %llx, which says %llu; byte +0x10c is %u\n", (unsigned long long)set, (unsigned long long)fn, (unsigned long long)(guest_call(c, fn, 1, s1) & 0xff), rd8(set + 0x10c)); }
 }
@@ -436,13 +436,13 @@ static void ctx_EndDrawingViewport(CPU *c) {
 // resolution only if it is in this list (without one it takes the desktop's size every time). The window shows
 // whatever size the game picks scaled to the screen.
 #include <CoreGraphics/CoreGraphics.h>
-#define GA_OPERATOR_NEW 0x142bbe5d0ull      // operator new(size_t): FMemory::Malloc, as a TArray's allocator frees
+#define GA_OPERATOR_NEW 0x142bbfdd0ull      // operator new(size_t): FMemory::Malloc, as a TArray's allocator frees
 // The game's own addition to FDynamicRHI (slot 134): bool GetOutputInfo(int32 Index, FOutputInfo &Out), the DXGI
 // output Index (-1: the first) of the adapter. FOutputInfo (0x58 bytes): FString DeviceName +0 (DXGI_OUTPUT_DESC's),
 // FString MonitorName +0x10 (MONITORINFOEX's szDevice), rcMonitor +0x30, rcWork +0x40, bool bPrimary +0x50. The game
 // replaces its monitor list with these, and offers HDR in its options only for the entry that is primary: with the
 // null RHI's answer (no output) the option stayed grey. One output here, the runtime's first monitor.
-enum { GA_FSTRING_PRINTF = 0x142bf05c0ull, GA_WIDE_PERCENT_S = 0x145e6f0d4ull, GA_IAT_GETMONITORINFOW = 0x145e42160ull };
+enum { GA_FSTRING_PRINTF = 0x142bf1dc0ull, GA_WIDE_PERCENT_S = 0x145e700d4ull, GA_IAT_GETMONITORINFOW = 0x145e43160ull };
 static void rhi_GetOutputInfo(CPU *c) {
     int32_t index = (int32_t)A1; uint64_t out = A2;
     if (index > 0 || !out) { RET(0); return; }

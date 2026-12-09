@@ -19,9 +19,8 @@ GAME_SRC  = src/game.c
 NATIVE    = tools/native.txt
 PATCHES   = tools/patches.txt
 
-# The GOG build of the exe that the addresses in tools/ and src/render will be mapped against.
-# TODO: populate SHA_GOG after inspecting the GOG SHProto-Win64-Shipping.exe and remapping addresses.
-SHA_GOG ?=
+# The GOG 1.0.10 (build 79785) build of the exe that tools/ and src/render are mapped against.
+SHA_GOG ?= 0ed4160d735a0f5ec44530e0a5979eee8c1c1bc12f447eb9bf1b20e2db6daf2c
 
 # the native Metal renderer, and the game's DLLs that contain code the exe links against, translated as modules
 EXTRA_LIBS_FORCE = $(BUILD)/librender.a $(BUILD)/libtbb.a

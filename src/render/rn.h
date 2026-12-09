@@ -16,20 +16,20 @@ enum { CTX_SLOT_COUNT_MAX = 128 };
 #define RN_GBUFFER_ID_SCALE 0.999   // the blend colour's alpha: see the G-buffer's shading model id in rn_pipeline.m
 
 // ---- addresses in SHProto-Win64-Shipping.exe (Steam build 17080069) ----
-#define GA_D3D12_MODULE_VTABLE 0x146913db0ull   // FD3D12DynamicRHIModule: [8] IsSupported(level), [9] IsSupported(), [10] CreateRHI
-#define GA_D3D12_RHI_VTABLE    0x146910a68ull   // FD3D12DynamicRHI (252 slots: FDynamicRHI's 218, then its own)
-#define GA_D3D11_RHI_VTABLE    0x146902de8ull   // FD3D11DynamicRHI
-#define GA_APP_CURRENT_TIME 0x14808c930ull           // FApp::CurrentTime (a double)
-#define GA_TEXTURE_REFERENCE_VTABLE 0x146a69c58ull   // FRHITextureReference's (its constructor is at 0x1439a8ed0)
-#define GA_NULL_RHI_VTABLE     0x1468ff6b8ull   // FNullDynamicRHI (218 slots, then its IRHICommandContext vtable)
-#define GA_NULL_RHI_CREATE     0x143219fe0ull   // FNullDynamicRHIModule::CreateRHI: new FNullDynamicRHI (0x170 bytes)
-// engine globals that FD3D12DynamicRHIModule::CreateRHI (0x1432be4c0) sets, read from its code
-#define GA_SHADER_PLATFORM_FOR_FEATURE_LEVEL 0x147e27e30ull   // EShaderPlatform GShaderPlatformForFeatureLevel[ERHIFeatureLevel::Num] (int32 each)
-#define GA_MAX_RHI_FEATURE_LEVEL             0x147e27de8ull   // ERHIFeatureLevel::Type GMaxRHIFeatureLevel (int32)
-#define GA_MAX_RHI_SHADER_PLATFORM           0x14825e234ull   // EShaderPlatform GMaxRHIShaderPlatform (int32)
-#define GA_RHI_DEVICE_IS_INTEGRATED          0x14825e365ull   // bool GRHIDeviceIsIntegrated
-#define GA_FMEMORY_MALLOC                    0x142bbe5d0ull   // void *FMemory::Malloc(SIZE_T)   (alignment defaulted)
-#define GA_FMEMORY_FREE                      0x142c23c80ull   // void FMemory::Free(void *)
+#define GA_D3D12_MODULE_VTABLE 0x1469151f0ull   // FD3D12DynamicRHIModule: [8] IsSupported(level), [9] IsSupported(), [10] CreateRHI
+#define GA_D3D12_RHI_VTABLE    0x146911ea8ull   // FD3D12DynamicRHI (252 slots: FDynamicRHI's 218, then its own)
+#define GA_D3D11_RHI_VTABLE    0x146903660ull   // FD3D11DynamicRHI
+#define GA_APP_CURRENT_TIME 0x14808dbb0ull           // FApp::CurrentTime (a double)
+#define GA_TEXTURE_REFERENCE_VTABLE 0x146a6b290ull   // FRHITextureReference's (its constructor is at 0x1439aa360)
+#define GA_NULL_RHI_VTABLE     0x146900428ull   // FNullDynamicRHI (218 slots, then its IRHICommandContext vtable)
+#define GA_NULL_RHI_CREATE     0x14321b7e0ull   // FNullDynamicRHIModule::CreateRHI: new FNullDynamicRHI (0x170 bytes)
+// engine globals that FD3D12DynamicRHIModule::CreateRHI (0x1432bfcc0) sets, read from its code
+#define GA_SHADER_PLATFORM_FOR_FEATURE_LEVEL 0x147e28eb0ull   // EShaderPlatform GShaderPlatformForFeatureLevel[ERHIFeatureLevel::Num] (int32 each)
+#define GA_MAX_RHI_FEATURE_LEVEL             0x147e28e68ull   // ERHIFeatureLevel::Type GMaxRHIFeatureLevel (int32)
+#define GA_MAX_RHI_SHADER_PLATFORM           0x14825f4b4ull   // EShaderPlatform GMaxRHIShaderPlatform (int32)
+#define GA_RHI_DEVICE_IS_INTEGRATED          0x14825f5e5ull   // bool GRHIDeviceIsIntegrated
+#define GA_FMEMORY_MALLOC                    0x142bbfdd0ull   // void *FMemory::Malloc(SIZE_T)   (alignment defaulted)
+#define GA_FMEMORY_FREE                      0x142c25480ull   // void FMemory::Free(void *)
 // Unreal 5.1 enums, as the exe has them (the values CreateRHI writes)
 enum { RN_FL_ES3_1 = 1, RN_FL_SM5 = 3, RN_FL_SM6 = 4, RN_FL_NUM = 5 };          // ERHIFeatureLevel
 enum { RN_SP_PCD3D_SM5 = 0, RN_SP_PCD3D_ES3_1 = 14, RN_SP_PCD3D_SM6 = 49 };     // EShaderPlatform
@@ -157,5 +157,5 @@ void rn_gpu_init(void);
 
 void rn_track(void *obj, int cat);     // rn_draw.m: RT_RN_MEMTRACK
 void rn_track_report(void);
-#define GA_RHI_SUPPORTS_TEXTURE_STREAMING 0x14825e2a4ull    // bool GRHISupportsTextureStreaming
-#define GA_TEXTURE_POOL_SIZE             0x14825e2b0ull    // int64 GTexturePoolSize (bytes; the engine sets it from r.Streaming.PoolSize)
+#define GA_RHI_SUPPORTS_TEXTURE_STREAMING 0x14825f524ull    // bool GRHISupportsTextureStreaming
+#define GA_TEXTURE_POOL_SIZE             0x14825f530ull    // int64 GTexturePoolSize (bytes; the engine sets it from r.Streaming.PoolSize)

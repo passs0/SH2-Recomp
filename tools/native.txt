@@ -1,14 +1,14 @@
-# Guest functions in SHProto-Win64-Shipping.exe (Steam build 17080069, see SHA_STEAM in the Makefile) replaced by
+# Guest functions in SHProto-Win64-Shipping.exe (GOG 1.0.10 build 79785, see SHA_GOG in the Makefile) replaced by
 # native code. Each line: address name, where name is a void name(CPU *c) taking Win64 arguments from c and
 # returning in rax. Generic ones (memmove, memset, strlen...) are in framework/runtime/native.c; the renderer's
 # are in src/render.
 # ---- the renderer's cut (src/render/rn_rhi.c): the D3D12 RHI module answers with the native Metal RHI ----
-1432be440 rn_rhi_supported    # FD3D12DynamicRHIModule::IsSupported(ERHIFeatureLevel::Type)   (module vtable 146913db0 slot 8)
-1432be430 rn_rhi_supported    # FD3D12DynamicRHIModule::IsSupported()                         (slot 9)
-1432be4c0 rn_rhi_create       # FD3D12DynamicRHIModule::CreateRHI(ERHIFeatureLevel::Type)     (slot 10)
+1432bfc40 rn_rhi_supported    # FD3D12DynamicRHIModule::IsSupported(ERHIFeatureLevel::Type)   (module vtable 1469151f0 slot 8)
+1432bfc30 rn_rhi_supported    # FD3D12DynamicRHIModule::IsSupported()                         (slot 9)
+1432bfcc0 rn_rhi_create       # FD3D12DynamicRHIModule::CreateRHI(ERHIFeatureLevel::Type)     (slot 10)
 # ---- GPU fences (src/render/rn_readback.m) ----
-143fbaa50 rn_fence_poll       # FGenericRHIGPUFence::Poll() const   (vtable 146aee4c8 slot 3)
+143fbc280 rn_fence_poll       # FGenericRHIGPUFence::Poll() const   (vtable 146aef8c8 slot 3)
 # ---- MetalFX where the game has DLSS (src/render/rn_cvar.c) ----
-1412a43c0 rn_dlss_enable          # UDLSSLibrary::EnableDLSS(bool)
-1412a5050 rn_dlss_set_mode        # UDLSSLibrary::SetDLSSMode(UObject *WorldContext, UDLSSMode)
-1412157f0 rn_dlss_mode_supported  # the menu's "this DLSS quality can be chosen at this resolution" (index, FVector2D *)
+1412a44d0 rn_dlss_enable          # UDLSSLibrary::EnableDLSS(bool)
+1412a5160 rn_dlss_set_mode        # UDLSSLibrary::SetDLSSMode(UObject *WorldContext, UDLSSMode)
+141215900 rn_dlss_mode_supported  # the menu's "this DLSS quality can be chosen at this resolution" (index, FVector2D *)

@@ -1,9 +1,8 @@
 <p align="center"><img src="docs/logo.png" alt="SILENT HILL 2" width="256"></p>
 
-# SILENT HILL 2 Recomp (GOG Fork)
+# SILENT HILL 2 Recomp (GOG)
 
-> [!IMPORTANT]
-> **Work in progress:** This fork adapts [NightSightProductions/SH2-Recomp](https://github.com/NightSightProductions/SH2-Recomp) for the **GOG** Windows release. Steam ownership checks, Steam library lookup, and Steam Play integration have been removed/replaced, **but the GOG binary SHA-256 hashes and hardcoded guest addresses in `tools/` and `src/render/` still need to be remapped against an actual GOG copy of `SHProto-Win64-Shipping.exe`**.
+This fork adapts [NightSightProductions/SH2-Recomp](https://github.com/NightSightProductions/SH2-Recomp) for the **GOG** Windows release (`1.0.10`, build `79785`), with Steam ownership checks, Steam library lookup, and Steam Play integration removed and all guest addresses remapped for the GOG executable.
 
 **SILENT HILL 2 Recomp** is a native Apple Silicon port of **SILENT HILL 2** (Bloober Team / Konami, 2024), made by
 statically recompiling the original Windows release.

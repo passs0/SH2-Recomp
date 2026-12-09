@@ -23,8 +23,9 @@ let gameExeName = "SHProto-Win64-Shipping.exe"
 let gogFolder = "SILENT HILL 2"
 // SHProto-Win64-Shipping.exe of the GOG release this project supports, as shipped, by SHA-256 (must match
 // scripts/build.sh and the Makefile).
-// TODO: populate with the GOG SHProto-Win64-Shipping.exe SHA-256 once remapped.
-let supportedReleases: [String: String] = [:]
+let supportedReleases = [
+    "0ed4160d735a0f5ec44530e0a5979eee8c1c1bc12f447eb9bf1b20e2db6daf2c": "GOG",
+]
 
 // MARK: - Install state
 
