@@ -1534,45 +1534,16 @@ static void mfx_note(RnShader *sh) {
 // 0: dispatch as usual; 1: the dispatch is not wanted
 static int mfx_dispatch(RnRes *cs, RnShader *sh) {
     int role = mfx_role(cs->name);
-    // Dynamic FSR3 prepare/dilate detection (works across all builds, including GOG 1.0.10):
-    // writes R32Float dilated depth + RG16Float dilated motion vectors of matching dimensions.
-    id<MTLTexture> p_depth = nil, p_motion = nil;
-    for (int i = 0; i < dump_ncs; i++) if (dump_cs[i].write) {
-        id<MTLTexture> t = dump_cs[i].t;
-        if (t.pixelFormat == MTLPixelFormatR32Float) p_depth = t;
-        else if (t.pixelFormat == MTLPixelFormatRG16Float) p_motion = t;
-    }
-    if (role == 'p' || (p_depth && p_motion && p_depth.width == p_motion.width && p_depth.height == p_motion.height)) {
-        mfx_depth = p_depth; mfx_motion = p_motion;
+    if (!mfx_on || !role) return 0;
+    if (role == 'p') {
+        id<MTLTexture> d = nil, m = nil;
+        for (int i = 0; i < dump_ncs; i++) if (dump_cs[i].write) { id<MTLTexture> t = dump_cs[i].t;
+            if (t.pixelFormat == MTLPixelFormatR32Float) d = t; else if (t.pixelFormat == MTLPixelFormatRG16Float) m = t; }
+        mfx_depth = d; mfx_motion = m;
         return 0;
     }
-    if (!mfx_on) return 0;
     if (role == 's') return 1;
-    if (role == 'a') return mfx_upscale(sh);
-    // Dynamic FSR3 accumulate detection: after prepare/dilate in this frame, look for a compute pass
-    // reading color at t8, writing upscaled output at u0 (out.width > color.width), and holding FSR constants.
-    if (mfx_depth && mfx_motion) {
-        id<MTLTexture> t8 = nil, u0 = nil;
-        for (int i = 0; i < dump_ncs; i++) {
-            if (dump_cs[i].write) { if (dump_cs[i].slot == 0) u0 = dump_cs[i].t; }
-            else if (dump_cs[i].slot == 8) t8 = dump_cs[i].t;
-        }
-        if (t8 && u0 && u0.width > t8.width && u0.height > t8.height) {
-            NSUInteger w = MIN(t8.width, MIN(mfx_depth.width, mfx_motion.width));
-            NSUInteger h = MIN(t8.height, MIN(mfx_depth.height, mfx_motion.height));
-            for (int k = 0; k < 4; k++) {
-                NSUInteger len = 0;
-                const int32_t *q = cs_constants(sh, k, &len);
-                if (q && len >= 128 && q[0] > 0 && q[0] <= (int32_t)w && q[1] > 0 && q[1] <= (int32_t)h &&
-                    (q[0] + 2 >= (int32_t)w) && q[4] > q[0] && q[5] > q[1] && q[4] <= (int32_t)u0.width && q[5] <= (int32_t)u0.height) {
-                    static int logged;
-                    if (!logged++) RN_LOG("MetalFX: detected FSR3 accumulate shader %.12s (%dx%d -> %dx%d)\n", cs->name, q[0], q[1], q[4], q[5]);
-                    return mfx_upscale(sh);
-                }
-            }
-        }
-    }
-    return 0;
+    return mfx_upscale(sh);
 }
 // RT_RN_LOG_CS=1 (with a frame dump and RT_RN_DUMP_CS_INPUTS=1): a line for each dispatch of the dumped frame: shader,
 // entry point, the engine's event, and the textures it reads and writes

@@ -237,11 +237,29 @@ static void chosen_resolution(CPU *c) {
     guest_call(c, rd64(rd64(frame) + 8), 4, a);
     extern void rn_viewport_window_size(CPU *, uint32_t, uint32_t); rn_viewport_window_size(c, w, h);
 }
+static void apply_tuning(CPU *c) {
+    apply(c, "r.Streaming.PoolSize=1536,"
+             "r.Shadow.Virtual.Enable=0,r.Shadow.MaxResolution=1024,r.Shadow.CSM.MaxCascades=3,r.Shadow.DistanceScale=0.8,"
+             "r.Lumen.ScreenProbeGather.DownsampleFactor=32,r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution=16,"
+             "r.Lumen.Reflections.DownsampleFactor=2,r.LumenScene.Radiosity.ProbeSpacing=8,"
+             "r.VolumetricFog.GridPixelSize=16,r.VolumetricFog.GridSizeZ=64,"
+             "r.LensFlareQuality=0,r.BloomQuality=3,r.AmbientOcclusionLevels=1,"
+             "r.StaticMeshLODDistanceScale=2.0,foliage.LODDistanceScale=0.5,r.SkeletalMeshLODBias=1");
+}
 static void rhi_Tick(CPU *c) {
-    static int done;
+    static int done, ticks;
     extern void rn_cheats_tick(CPU *c);
     timed(c); chosen_resolution(c); rn_cheats_tick(c);
-    if (done) { metalfx(c); hdr_device(c); return; }
+    if (done) {
+        metalfx(c); hdr_device(c);
+        // Re-enforce tuning if the engine's scalability/startup overwrote r.Streaming.PoolSize
+        if (++ticks % 120 == 0) {
+            static uint64_t pool_var;
+            if (!pool_var) pool_var = find(c, "r.Streaming.PoolSize");
+            if (pool_var && get_int(c, pool_var) != 1536) apply_tuning(c);
+        }
+        return;
+    }
     done = 1;
     // The game's graphics menu lists an upscaler by an answer it caches (F_141215a90: TSR, FSR 1, FSR, DLSS, XeSS).
     // XeSS (F_1412166e0: listed unless -dx11) is a Direct3D 12 library: not offered.
@@ -253,13 +271,7 @@ static void rhi_Tick(CPU *c) {
     // - Replace Virtual Shadow Maps with fast Cascaded Shadow Maps (saves ~1.5 GB render targets + GPU time).
     // - Tune Lumen probe density & Volumetric Fog grid while preserving SH2's atmosphere.
     // - Disable 32k-quad LensFlareBlur & use balanced LOD distances.
-    apply(c, "r.Streaming.PoolSize=1536,"
-             "r.Shadow.Virtual.Enable=0,r.Shadow.MaxResolution=1024,r.Shadow.CSM.MaxCascades=3,r.Shadow.DistanceScale=0.8,"
-             "r.Lumen.ScreenProbeGather.DownsampleFactor=32,r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution=16,"
-             "r.Lumen.Reflections.DownsampleFactor=2,r.LumenScene.Radiosity.ProbeSpacing=8,"
-             "r.VolumetricFog.GridPixelSize=16,r.VolumetricFog.GridSizeZ=64,"
-             "r.LensFlareQuality=0,r.BloomQuality=3,r.AmbientOcclusionLevels=1,"
-             "r.StaticMeshLODDistanceScale=2.0,foliage.LODDistanceScale=0.5,r.SkeletalMeshLODBias=1");
+    apply_tuning(c);
     { const char *d = getenv("RT_RN_DETAIL");
       if (d && !strcmp(d, "low")) apply(c, "r.StaticMeshLODDistanceScale=4,foliage.LODDistanceScale=0.25,r.SkeletalMeshLODBias=2"); }
     // Most of a scene's vertices are instances of small meshes (grass, leaves, clutter), drawn indirectly with the
