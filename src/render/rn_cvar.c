@@ -19,7 +19,7 @@ enum { MANAGER_FIND = 0xb8, VARIABLE_SET = 0x80, VARIABLE_GET_INT = 0x90, SET_BY
 
 static void wide(uint16_t *to, const char *from, size_t n) { size_t i = 0; for (; from[i] && i + 1 < n; i++) to[i] = (uint8_t)from[i]; to[i] = 0; }
 
-static void set(CPU *c, const char *name, const char *value) {
+void rn_cvar_set(CPU *c, const char *name, const char *value) {
     static uint16_t wn[128], wv[128];       // guest code reads them: memory is identity-mapped
     wide(wn, name, 128); wide(wv, value, 128);
     uint64_t mgr = rd64(GA_CONSOLE_MANAGER);
@@ -31,6 +31,7 @@ static void set(CPU *c, const char *name, const char *value) {
     guest_call(c, rd64(rd64(var) + VARIABLE_SET), 3, b);
     RN_LOG("console variable %s = %s\n", name, value);
 }
+static void set(CPU *c, const char *name, const char *value) { rn_cvar_set(c, name, value); }
 
 static uint64_t find(CPU *c, const char *name) {
     static uint16_t wn[128]; wide(wn, name, 128);

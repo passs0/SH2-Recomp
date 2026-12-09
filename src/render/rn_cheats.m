@@ -1,5 +1,6 @@
-// In-game Cheats menu and F5-F10 hotkeys for SILENT HILL 2 (GOG 1.0.10).
-// Dispatches built-in SHDebug_* exec commands on the game thread via GEngine->Exec.
+// In-game Cheats & Performance menu and F5-F7 hotkeys for SILENT HILL 2 (GOG 1.0.10).
+// Directly toggles component flags on the player's pawn (bypasses Shipping Exec stripping)
+// and allows live toggling of Low Mesh Detail cvars.
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Metal/Metal.h>
@@ -7,27 +8,30 @@
 #include <string.h>
 #include "rn.h"
 
-#define GA_GENGINE 0x1482d1c38ull
-#define GA_GLOG_GET 0x142ced1d0ull
+#define GA_GENGINE                     0x1482d1c38ull
+#define GA_GET_PLAYER_CONTROLLER       0x144aefde0ull   // UGameplayStatics::GetPlayerController(WorldContextObject, PlayerIndex)
+#define GA_HEALTH_COMP_STATIC_CLASS    0x14290c050ull   // USHCharacterPlayHealthComponent::StaticClass()
+#define GA_ITEMS_COMP_STATIC_CLASS     0x142912d40ull   // USHCharacterPlayItemsComponent::StaticClass()
+#define OFF_VIEWPORT_WORLD             0x78             // UGameViewportClient::World
+#define OFF_PC_CHARACTER               0x2f0            // APlayerController::Character
+#define VOFF_ACTOR_GET_COMP_BY_CLASS   0x6b0            // AActor::GetComponentByClass(UClass*)
+#define OFF_GOD_MODE                   0x172            // USHCharacterPlayHealthComponent::bGodMode
+#define OFF_UNLIMITED_AMMO             0x279            // USHCharacterPlayItemsComponent::bUnlimitedAmmo
+
+extern void rn_cvar_set(CPU *c, const char *name, const char *value);
 
 typedef struct {
     const char *title;
-    const char *cmd;
     CGKeyCode keycode;
-    const char *key_label;
-    int is_toggle;
     int state;
 } CheatEntry;
 
 static CheatEntry g_cheats[] = {
-    { "God Mode (F5)",             "SHDebug_Character_Health_GodMode",           0x60, "F5",  1, 0 },
-    { "Unlimited Ammo (F6)",       "SHDebug_Character_Items_UnlimitedAmmo",      0x61, "F6",  1, 0 },
-    { "Full Heal (F7)",            "SHDebug_Character_Health_FakeHeal",          0x62, "F7",  0, 0 },
-    { "Give All Weapons (F8)",     "SHDebug_Character_Items_GiveAllWeapons",     0x64, "F8",  0, 0 },
-    { "Give All Consumables (F9)", "SHDebug_Character_Items_GiveAllConsumables", 0x65, "F9",  0, 0 },
-    { "Force Sprint (F10)",        "SHDebug_Character_Movement_ForceSprint",     0x6d, "F10", 1, 0 },
+    { "God Mode (F5)",               0x60, 0 },
+    { "Unlimited Ammo (F6)",         0x61, 0 },
+    { "Low Mesh Detail / High FPS (F7)", 0x62, 0 },
 };
-enum { CHEAT_COUNT = sizeof g_cheats / sizeof *g_cheats };
+enum { CHEAT_GOD = 0, CHEAT_AMMO = 1, CHEAT_LOW_DETAIL = 2, CHEAT_COUNT = 3 };
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_queue[32];
@@ -91,10 +95,25 @@ static void update_menu_state(int idx, int on) {
     });
 }
 
+static uint64_t get_player_component(CPU *c, uint64_t static_class_fn) {
+    uint64_t engine = rd64(GA_GENGINE);
+    uint64_t view = engine ? rd64(engine + 0x9a0) : 0;
+    uint64_t world = view ? rd64(view + OFF_VIEWPORT_WORLD) : 0;
+    if (!world) return 0;
+    uint64_t pc_args[2] = { world, 0 };
+    uint64_t pc = guest_call(c, GA_GET_PLAYER_CONTROLLER, 2, pc_args);
+    uint64_t pawn = pc ? rd64(pc + OFF_PC_CHARACTER) : 0;
+    if (!pawn) return 0;
+    uint64_t cls = guest_call(c, static_class_fn, 0, NULL);
+    uint64_t get_comp = rd64(rd64(pawn) + VOFF_ACTOR_GET_COMP_BY_CLASS);
+    if (!cls || !get_comp) return 0;
+    uint64_t comp_args[2] = { pawn, cls };
+    return guest_call(c, get_comp, 2, comp_args);
+}
+
 void rn_cheats_tick(CPU *c) {
     install_menu();
 
-    // Poll F5-F10 only when the app is active (edge-triggered).
     if ([NSApp isActive]) {
         for (int i = 0; i < CHEAT_COUNT; i++) {
             uint8_t down = CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, g_cheats[i].keycode) ? 1 : 0;
@@ -115,29 +134,30 @@ void rn_cheats_tick(CPU *c) {
         pthread_mutex_unlock(&g_mu);
         if (idx < 0) break;
 
-        CheatEntry *ch = &g_cheats[idx];
-        uint64_t engine = rd64(GA_GENGINE);
-        uint64_t view = engine ? rd64(engine + 0x9a0) : 0;
-        uint64_t world = view ? rd64(view + 0x78) : 0;
-        uint64_t glog = guest_call(c, GA_GLOG_GET, 0, NULL);
-        uint64_t exec_fn = (engine && glog) ? rd64(rd64(engine + 0x28) + 8) : 0;
-        if (!exec_fn) {
-            RN_LOG("cheat %s: GEngine not ready\n", ch->cmd);
-            continue;
+        if (idx == CHEAT_LOW_DETAIL) {
+            g_cheats[idx].state = !g_cheats[idx].state;
+            int on = g_cheats[idx].state;
+            rn_cvar_set(c, "r.StaticMeshLODDistanceScale", on ? "4" : "1");
+            rn_cvar_set(c, "foliage.LODDistanceScale", on ? "0.25" : "1");
+            rn_cvar_set(c, "r.SkeletalMeshLODBias", on ? "2" : "0");
+            update_menu_state(idx, on);
+            RN_LOG("cheat Low Mesh Detail: %s\n", on ? "ON" : "OFF");
+        } else if (idx == CHEAT_GOD) {
+            uint64_t comp = get_player_component(c, GA_HEALTH_COMP_STATIC_CLASS);
+            if (!comp) { RN_LOG("cheat God Mode: player not in-game yet\n"); continue; }
+            uint8_t next = !rd8(comp + OFF_GOD_MODE);
+            wr8(comp + OFF_GOD_MODE, next);
+            g_cheats[idx].state = next;
+            update_menu_state(idx, next);
+            RN_LOG("cheat God Mode: %s\n", next ? "ON" : "OFF");
+        } else if (idx == CHEAT_AMMO) {
+            uint64_t comp = get_player_component(c, GA_ITEMS_COMP_STATIC_CLASS);
+            if (!comp) { RN_LOG("cheat Unlimited Ammo: player not in-game yet\n"); continue; }
+            uint8_t next = !rd8(comp + OFF_UNLIMITED_AMMO);
+            wr8(comp + OFF_UNLIMITED_AMMO, next);
+            g_cheats[idx].state = next;
+            update_menu_state(idx, next);
+            RN_LOG("cheat Unlimited Ammo: %s\n", next ? "ON" : "OFF");
         }
-        static uint16_t wcmd[128];
-        size_t len = strlen(ch->cmd);
-        if (len >= 128) len = 127;
-        for (size_t i = 0; i < len; i++) wcmd[i] = (uint8_t)ch->cmd[i];
-        wcmd[len] = 0;
-
-        uint64_t a[4] = { engine + 0x28, world, G(wcmd), glog };
-        uint64_t ok = guest_call(c, exec_fn, 4, a) & 0xff;
-        if (ok && ch->is_toggle) {
-            ch->state = !ch->state;
-            update_menu_state(idx, ch->state);
-        }
-        RN_LOG("cheat %s (%s): %s%s\n", ch->cmd, ch->key_label, ok ? "ok" : "not handled (load a save/in-game first)",
-               (ok && ch->is_toggle) ? (ch->state ? " [ON]" : " [OFF]") : "");
     }
 }
