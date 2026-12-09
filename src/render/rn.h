@@ -21,7 +21,7 @@ enum { CTX_SLOT_COUNT_MAX = 128 };
 #define GA_D3D11_RHI_VTABLE    0x146903660ull   // FD3D11DynamicRHI
 #define GA_APP_CURRENT_TIME 0x14808dbb0ull           // FApp::CurrentTime (a double)
 #define GA_TEXTURE_REFERENCE_VTABLE 0x146a6b290ull   // FRHITextureReference's (its constructor is at 0x1439aa360)
-#define GA_NULL_RHI_VTABLE     0x146900428ull   // FNullDynamicRHI (218 slots, then its IRHICommandContext vtable)
+#define GA_NULL_RHI_VTABLE     0x146900af8ull   // FNullDynamicRHI (218 slots, then its IRHICommandContext vtable)
 #define GA_NULL_RHI_CREATE     0x14321b7e0ull   // FNullDynamicRHIModule::CreateRHI: new FNullDynamicRHI (0x170 bytes)
 // engine globals that FD3D12DynamicRHIModule::CreateRHI (0x1432bfcc0) sets, read from its code
 #define GA_SHADER_PLATFORM_FOR_FEATURE_LEVEL 0x147e28eb0ull   // EShaderPlatform GShaderPlatformForFeatureLevel[ERHIFeatureLevel::Num] (int32 each)
