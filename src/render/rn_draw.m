@@ -1490,6 +1490,45 @@ static id<MTLTexture> mfx_fit(id<MTLTexture> t, NSUInteger w, NSUInteger h, MTLT
     [blit endEncoding];
     return o;
 }
+// Sanitize SceneColor before MetalFX: UE5's RGBA16Float color buffer can carry negative values, NaNs, or
+// extreme specular fireflies (which FSR 3's skipped PrepareInputs pass normally clamps) that bloom into bright
+// white edge/sparkle artifacts in MetalFX temporal history.
+static id<MTLTexture> mfx_sanitize_color(id<MTLTexture> t, NSUInteger w, NSUInteger h, MTLTextureUsage req) {
+    static id<MTLComputePipelineState> pipe;
+    static int tried;
+    if (!tried) {
+        tried = 1;
+        NSString *src = @"#include <metal_stdlib>\nusing namespace metal;\n"
+            "kernel void mfx_clean(texture2d<float, access::read> src [[texture(0)]],\n"
+            "                      texture2d<float, access::write> dst [[texture(1)]],\n"
+            "                      uint2 p [[thread_position_in_grid]]) {\n"
+            "    if (p.x >= dst.get_width() || p.y >= dst.get_height()) return;\n"
+            "    float4 c = src.read(p);\n"
+            "    c.rgb = select(float3(0.0), clamp(c.rgb, 0.0, 64.0), isfinite(c.rgb));\n"
+            "    c.a = isfinite(c.a) ? clamp(c.a, 0.0, 1.0) : 1.0;\n"
+            "    dst.write(c, p);\n"
+            "}\n";
+        NSError *e = nil;
+        id<MTLLibrary> lib = [dev() newLibraryWithSource:src options:nil error:&e];
+        if (lib) pipe = [dev() newComputePipelineStateWithFunction:[lib newFunctionWithName:@"mfx_clean"] error:&e];
+        if (!pipe) RN_LOG("MetalFX: colour sanitize kernel failed: %s\n", e.localizedDescription.UTF8String);
+    }
+    if (!pipe) return mfx_fit(t, w, h, req, 0);
+    static id<MTLTexture> clean;
+    MTLTextureUsage u = req | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    if (!clean || clean.width != w || clean.height != h || clean.pixelFormat != t.pixelFormat || (clean.usage & u) != u) {
+        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:t.pixelFormat width:w height:h mipmapped:NO];
+        td.usage = u; td.storageMode = MTLStorageModePrivate;
+        clean = [dev() newTextureWithDescriptor:td];
+    }
+    id<MTLComputeCommandEncoder> ce = [rn_cmd() computeCommandEncoder];
+    [ce setComputePipelineState:pipe];
+    [ce setTexture:t atIndex:0];
+    [ce setTexture:clean atIndex:1];
+    [ce dispatchThreadgroups:MTLSizeMake((w + 15) / 16, (h + 15) / 16, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+    [ce endEncoding];
+    return clean;
+}
 static void mfx_fail(const char *why) { static const char *last; if (why != last) RN_LOG("MetalFX: no upscale: %s\n", why); last = why; }
 static int mfx_upscale(RnShader *sh) {
     if (!mfx_depth || !mfx_motion) { mfx_fail("no dilated depth and motion vectors this frame"); return 0; }
@@ -1548,7 +1587,10 @@ static int mfx_upscale(RnShader *sh) {
         MTLFXTemporalScalerDescriptor *d = [MTLFXTemporalScalerDescriptor new];
         d.colorTextureFormat = color.pixelFormat; d.depthTextureFormat = mfx_depth.pixelFormat; d.motionTextureFormat = mfx_motion.pixelFormat; d.outputTextureFormat = out.pixelFormat;
         d.inputWidth = w; d.inputHeight = h; d.outputWidth = ow; d.outputHeight = oh;
-        d.autoExposureEnabled = YES;
+        // UE5 already pre-exposes SceneColor before upscaling; MetalFX autoExposure cranks gain to 48-71x in
+        // dark interiors, causing FP16 overflow and bright white edge/specular artifacts.
+        const char *ae = getenv("RT_RN_MFX_AUTO_EXPOSURE");
+        d.autoExposureEnabled = (ae && atoi(ae)) ? YES : NO;
         mfx = [d newTemporalScalerWithDevice:dev()]; memcpy(mfx_key, key, sizeof key); mfx_reset = 1; mfx_tmp = nil;
         RN_LOG("MetalFX temporal scaler %lux%lu -> %lux%lu: %s (colour t%u %lux%lu fmt %lu, out u%u %lux%lu fmt %lu, depth %lux%lu fmt %lu, motion %lux%lu fmt %lu; jitter %g,%g)\n",
                (unsigned long)w, (unsigned long)h, (unsigned long)ow, (unsigned long)oh, mfx ? "made" : "refused",
@@ -1579,10 +1621,11 @@ static int mfx_upscale(RnShader *sh) {
     if (cycle > 0) { static int was = -1; int v = (int)((CACurrentMediaTime() - t0) / cycle) % 4; static const float sx[4] = { -1, 1, -1, 1 }, sy[4] = { -1, 1, 1, -1 };
         js[0] = sx[v]; js[1] = sy[v]; if (v != was) { was = v; mfx_reset = 1; RN_LOG("MetalFX: jitter factors %g,%g\n", js[0], js[1]); } }
     end_pass();
-    id<MTLTexture> c = mfx_fit(color, w, h, mfx.colorTextureUsage, 0);
+    id<MTLTexture> c = mfx_sanitize_color(color, w, h, mfx.colorTextureUsage);
     id<MTLTexture> dp = mfx_fit(mfx_depth, w, h, mfx.depthTextureUsage, 1);
     id<MTLTexture> mv = mfx_fit(mfx_motion, w, h, mfx.motionTextureUsage, 2);
     mfx.colorTexture = c; mfx.depthTexture = dp; mfx.motionTexture = mv; mfx.outputTexture = target;
+    mfx.preExposure = 1.0f;
     mfx.jitterOffsetX = js[0] * jx; mfx.jitterOffsetY = js[1] * jy;
     // FSR's dilated motion vectors: a fraction of the picture, towards where the pixel was (MetalFX's direction too)
     mfx.motionVectorScaleX = ms[0] * w; mfx.motionVectorScaleY = ms[1] * h;
