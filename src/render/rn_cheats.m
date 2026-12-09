@@ -15,7 +15,10 @@
 #define OFF_VIEWPORT_WORLD             0x78             // UGameViewportClient::World
 #define OFF_PC_CHARACTER               0x2f0            // APlayerController::Character
 #define VOFF_ACTOR_GET_COMP_BY_CLASS   0x6b0            // AActor::GetComponentByClass(UClass*)
-#define OFF_GOD_MODE                   0x172            // USHCharacterPlayHealthComponent::bGodMode
+#define OFF_DISABLE_DAMAGE_FX          0x171            // USHCharacterPlayHealthComponent::bDisableReceiveDamageEffects
+#define OFF_GOD_MODE                   0x172            // USHCharacterPlayHealthComponent::bGodMode (cannot die)
+#define OFF_NOT_EVERYBODY_HURTS        0x173            // USHCharacterPlayHealthComponent::bNotEverybodyHurts
+#define OFF_CANT_TOUCH_THIS            0x174            // USHCharacterPlayHealthComponent::bCantTouchThis (no damage/hit)
 #define OFF_UNLIMITED_AMMO             0x279            // USHCharacterPlayItemsComponent::bUnlimitedAmmo
 
 extern void rn_cvar_set(CPU *c, const char *name, const char *value);
@@ -146,7 +149,10 @@ void rn_cheats_tick(CPU *c) {
             uint64_t comp = get_player_component(c, GA_HEALTH_COMP_STATIC_CLASS);
             if (!comp) { RN_LOG("cheat God Mode: player not in-game yet\n"); continue; }
             uint8_t next = !rd8(comp + OFF_GOD_MODE);
+            wr8(comp + OFF_DISABLE_DAMAGE_FX, next);
             wr8(comp + OFF_GOD_MODE, next);
+            wr8(comp + OFF_NOT_EVERYBODY_HURTS, next);
+            wr8(comp + OFF_CANT_TOUCH_THIS, next);
             g_cheats[idx].state = next;
             update_menu_state(idx, next);
             RN_LOG("cheat God Mode: %s\n", next ? "ON" : "OFF");
