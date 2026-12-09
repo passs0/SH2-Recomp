@@ -20,9 +20,6 @@ def main():
     entries = []
     for i in range(nsec):
         name_b, vs, va, fs, fo, _, _, _, _ = struct.unpack_from("<8sIIIIIIHI", raw_exe, sec_off + 40 * i)
-        name = name_b.rstrip(b"\0").decode("ascii", "ignore")
-        if name == ".text":
-            continue
         n = min(fs, vs)
         if n == 0:
             continue
