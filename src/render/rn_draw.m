@@ -1407,13 +1407,29 @@ static void dump_compute(RnShader *sh) {
 void rn_metalfx_set(int on) { if (on != mfx_on) RN_LOG("MetalFX upscaling %s\n", on ? "on (in FSR 3's place)" : "off"); mfx_on = on; }
 static uint64_t mfx_stamp; static float mfx_jitter[2], mfx_tan_half_fov; static id<MTLTexture> mfx_frame_depth, mfx_frame_motion;      // for the frame between (rn_viewport.m)
 static id<MTLFXTemporalScaler> mfx; static id<MTLTexture> mfx_depth, mfx_motion, mfx_tmp; static NSUInteger mfx_key[4]; static int mfx_reset;
+static NSUInteger mfx_w, mfx_h, mfx_ow, mfx_oh;
 static int mfx_probe; void rn_metalfx_probe(void) { mfx_probe = 400; }     // (rn_cvar.c: the next 400 dispatches are logged)
 static int mfx_role(const char *name) {
-    static const char *keep[] = { "dc5a7daab05a", "4c37d07b4c56" }, *skip[] = { "1be206f34030", "9c67ea4f4ed5", "974310ae54b5", "3438752c8639", "dbd7278b2d2e" };
+    static const char *skip[] = { "1be206f34030", "9c67ea4f4ed5", "974310ae54b5", "3438752c8639", "dbd7278b2d2e" };
     if (!strncmp(name, "4c37d07b4c56", 12)) return 'p';
     if (!strncmp(name, "3c4bc4076a35", 12)) return 'a';
     for (int i = 0; i < 5; i++) if (!strncmp(name, skip[i], 12)) return 's';
     return 0;
+}
+static int mfx_is_color_fmt(MTLPixelFormat f) {
+    switch (f) {
+        case MTLPixelFormatRG11B10Float:
+        case MTLPixelFormatRGBA16Float:
+        case MTLPixelFormatRGBA32Float:
+        case MTLPixelFormatRGB10A2Unorm:
+        case MTLPixelFormatRGBA8Unorm:
+        case MTLPixelFormatRGBA8Unorm_sRGB:
+        case MTLPixelFormatBGRA8Unorm:
+        case MTLPixelFormatBGRA8Unorm_sRGB:
+            return 1;
+        default:
+            return 0;
+    }
 }
 static const void *cs_constants(RnShader *sh, int which, NSUInteger *len) {     // the which-th constant buffer of the compute shader
     Stage *st = &X.st[ST_COMPUTE]; int n = 0;
@@ -1427,13 +1443,40 @@ static const void *cs_constants(RnShader *sh, int which, NSUInteger *len) {     
     }
     return NULL;
 }
-// a texture of exactly w x h for MetalFX: the engine's, or (it allocates some a pixel larger than what it renders) a copy of that corner
-static id<MTLTexture> mfx_fit(id<MTLTexture> t, NSUInteger w, NSUInteger h, int which) {
+// Locate and validate cbFSR3Upscaler (supports both FSR 3.1 where iUpscaleSize is at +0x18 / cb[6..7]
+// and FSR 3.0 where iUpscaleSize was at +0x10 / cb[4..5]; fJitter is at +0x40 / f[16..17], fTanHalfFOV at +0x68 / f[26]).
+static const int32_t *mfx_fsr_constants(RnShader *sh, NSUInteger ref_w, NSUInteger ref_h, NSUInteger *out_w, NSUInteger *out_h) {
+    for (int k = 0; k < 4; k++) {
+        NSUInteger len = 0;
+        const int32_t *q = cs_constants(sh, k, &len);
+        if (!q || len < 128) continue;
+        if (q[0] <= 0 || q[1] <= 0 || q[0] > (int32_t)ref_w || q[1] > (int32_t)ref_h) continue;
+        int w_ok = (q[0] + 16 >= (int32_t)ref_w) || (q[4] > 0 && q[4] <= (int32_t)ref_w && q[4] + 16 >= (int32_t)ref_w);
+        int h_ok = (q[1] + 16 >= (int32_t)ref_h) || (q[5] > 0 && q[5] <= (int32_t)ref_h && q[5] + 16 >= (int32_t)ref_h);
+        if (!w_ok || !h_ok) continue;
+        float f[32]; memcpy(f, q, sizeof f);
+        if (!(f[26] > 0.05f && f[26] < 5.0f)) continue;           // fTanHalfFOV
+        if (!(fabsf(f[16]) <= 1.0f && fabsf(f[17]) <= 1.0f)) continue;  // fJitter
+        NSUInteger ow = 0, oh = 0;
+        if (q[6] >= q[0] && q[6] <= 16384 && q[7] >= q[1] && q[7] <= 16384) { ow = (NSUInteger)q[6]; oh = (NSUInteger)q[7]; }      // FSR 3.1
+        else if (q[4] >= q[0] && q[4] <= 16384 && q[5] >= q[1] && q[5] <= 16384) { ow = (NSUInteger)q[4]; oh = (NSUInteger)q[5]; } // FSR 3.0
+        else continue;
+        if (out_w) *out_w = ow;
+        if (out_h) *out_h = oh;
+        return q;
+    }
+    return NULL;
+}
+// a texture of exactly w x h (and required usage) for MetalFX: the engine's, or a copy of that corner
+static id<MTLTexture> mfx_fit(id<MTLTexture> t, NSUInteger w, NSUInteger h, MTLTextureUsage req, int which) {
     static id<MTLTexture> own[3];
-    if (t.width == w && t.height == h) return t;
+    if (t.width == w && t.height == h && (t.usage & req) == req) return t;
     id<MTLTexture> o = own[which];
-    if (!o || o.width != w || o.height != h || o.pixelFormat != t.pixelFormat) { MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:t.pixelFormat width:w height:h mipmapped:NO];
-        td.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget; td.storageMode = MTLStorageModePrivate; o = own[which] = [dev() newTextureWithDescriptor:td]; }
+    MTLTextureUsage u = req | MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+    if (!o || o.width != w || o.height != h || o.pixelFormat != t.pixelFormat || (o.usage & u) != u) {
+        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:t.pixelFormat width:w height:h mipmapped:NO];
+        td.usage = u; td.storageMode = MTLStorageModePrivate; o = own[which] = [dev() newTextureWithDescriptor:td];
+    }
     id<MTLBlitCommandEncoder> blit = [rn_cmd() blitCommandEncoder];
     [blit copyFromTexture:t sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1) toTexture:o destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
     [blit endEncoding];
@@ -1441,26 +1484,51 @@ static id<MTLTexture> mfx_fit(id<MTLTexture> t, NSUInteger w, NSUInteger h, int 
 }
 static void mfx_fail(const char *why) { static const char *last; if (why != last) RN_LOG("MetalFX: no upscale: %s\n", why); last = why; }
 static int mfx_upscale(RnShader *sh) {
-    // the accumulate pass's own bindings: the frame at t8, the picture written at u0
-    id<MTLTexture> color = nil, out = nil;
     if (!mfx_depth || !mfx_motion) { mfx_fail("no dilated depth and motion vectors this frame"); return 0; }
-    for (int i = 0; i < dump_ncs; i++) { id<MTLTexture> t = dump_cs[i].t;
-        if (dump_cs[i].write) { if (dump_cs[i].slot == 0) out = t; } else if (dump_cs[i].slot == 8) color = t; }
+    NSUInteger dw = MIN(mfx_depth.width, mfx_motion.width), dh = MIN(mfx_depth.height, mfx_motion.height);
+    NSUInteger ow = 0, oh = 0;
+    const int32_t *cb = mfx_fsr_constants(sh, dw, dh, &ow, &oh);
+    if (!cb) {
+        static int logged; if (!logged++) for (int k = 0; k < 4; k++) { NSUInteger len = 0; const int32_t *q = cs_constants(sh, k, &len);
+            if (q && len >= 104) RN_LOG("  constant buffer %d (%lu bytes): %d %d %d %d %d %d %d %d\n", k, (unsigned long)len, q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]); }
+        mfx_fail("FSR's constants not found"); return 0;
+    }
+    NSUInteger w = (NSUInteger)cb[0], h = (NSUInteger)cb[1];
+    // Identify rw_upscaled_output (u1, preferred) / rw_internal_upscaled_color (u0) and r_input_color_jittered
+    // by format & dimensions rather than hardcoded register numbers (FSR 3.1 moves SRV/UAV layouts vs FSR 3.0).
+    id<MTLTexture> u0 = nil, u1 = nil, color = nil, color_fallback = nil;
+    unsigned color_slot = 999, out_slot = 999;
+    for (int i = 0; i < dump_ncs; i++) {
+        id<MTLTexture> t = dump_cs[i].t;
+        if (!dump_cs[i].write || !mfx_is_color_fmt(t.pixelFormat)) continue;
+        if (t.width < ow || t.height < oh) continue;
+        if (dump_cs[i].slot == 1) u1 = t;
+        else if (dump_cs[i].slot == 0) u0 = t;
+    }
+    id<MTLTexture> out = u1 ? u1 : u0;
+    out_slot = u1 ? 1 : (u0 ? 0 : 999);
+    for (int i = 0; i < dump_ncs; i++) {
+        id<MTLTexture> t = dump_cs[i].t;
+        if (dump_cs[i].write || !mfx_is_color_fmt(t.pixelFormat)) continue;
+        if (t.width < w || t.height < h) continue;
+        if (t == u0 || t == u1) continue;
+        if (dump_cs[i].slot != 3) {
+            // Prefer the texture closest to render size (handles padded SceneColor and letterboxed cutscenes)
+            if (!color || (t.width <= color.width && t.height <= color.height)) { color = t; color_slot = dump_cs[i].slot; }
+        } else {
+            color_fallback = t;
+        }
+    }
+    if (!color && color_fallback) { color = color_fallback; color_slot = 3; }
     if (!color || !out) {
         static int logged; if (!logged++) for (int i = 0; i < dump_ncs; i++) RN_LOG("  the accumulate pass's %c%u: %lux%lu format %lu\n", dump_cs[i].write ? 'u' : 't', dump_cs[i].slot, (unsigned long)dump_cs[i].t.width, (unsigned long)dump_cs[i].t.height, (unsigned long)dump_cs[i].t.pixelFormat);
-        mfx_fail("the pass's colour and output textures not found"); return 0; }
-    NSUInteger w = MIN(color.width, MIN(mfx_depth.width, mfx_motion.width)), h = MIN(color.height, MIN(mfx_depth.height, mfx_motion.height));
-    // FSR's constants (one of the pass's constant buffers begins iRenderSize): fJitter at +64
-    const int32_t *cb = NULL; NSUInteger len = 0;
-    for (int k = 0; k < 4 && !cb; k++) { const int32_t *q = cs_constants(sh, k, &len); if (q && len >= 128 && q[0] > 0 && q[0] <= (int32_t)w && q[1] > 0 && q[1] <= (int32_t)h && (q[0] + 2 >= (int32_t)w)) cb = q; }
-    if (!cb) { static int logged; if (!logged++) for (int k = 0; k < 4; k++) { const int32_t *q = cs_constants(sh, k, &len); if (q && len >= 104) RN_LOG("  constant buffer %d (%lu bytes): %d %d %d %d %d %d %d %d\n", k, (unsigned long)len, q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]); }
-        mfx_fail("FSR's constants not found"); return 0; }
-    w = cb[0]; h = cb[1];
+        mfx_fail("the pass's colour and output textures not found"); return 0;
+    }
+    if (ow > out.width) ow = out.width;
+    if (oh > out.height) oh = out.height;
     float f[32]; memcpy(f, cb, sizeof f);
     float jx = f[16], jy = f[17];
     mfx_jitter[0] = jx; mfx_jitter[1] = jy; mfx_tan_half_fov = f[26];
-    // the size of the picture is FSR's too (iUpscaleSize): the engine's texture may be larger than what is shown
-    NSUInteger ow = cb[4] > 0 && cb[4] <= (int32_t)out.width ? cb[4] : out.width, oh = cb[5] > 0 && cb[5] <= (int32_t)out.height ? cb[5] : out.height;
     NSUInteger key[4] = { w, h, ow | (NSUInteger)color.pixelFormat << 32, oh | (NSUInteger)out.pixelFormat << 32 };     // (the formats too: the engine's change with its settings)
     if (!mfx || memcmp(key, mfx_key, sizeof key)) {
         MTLFXTemporalScalerDescriptor *d = [MTLFXTemporalScalerDescriptor new];
@@ -1468,10 +1536,18 @@ static int mfx_upscale(RnShader *sh) {
         d.inputWidth = w; d.inputHeight = h; d.outputWidth = ow; d.outputHeight = oh;
         d.autoExposureEnabled = YES;
         mfx = [d newTemporalScalerWithDevice:dev()]; memcpy(mfx_key, key, sizeof key); mfx_reset = 1; mfx_tmp = nil;
-        RN_LOG("MetalFX temporal scaler %lux%lu -> %lux%lu: %s (colour %lux%lu, depth %lux%lu format %lu, motion %lux%lu format %lu; jitter %g,%g)\n", (unsigned long)w, (unsigned long)h, (unsigned long)ow, (unsigned long)oh,
-               mfx ? "made" : "refused", (unsigned long)color.width, (unsigned long)color.height, (unsigned long)mfx_depth.width, (unsigned long)mfx_depth.height, (unsigned long)mfx_depth.pixelFormat, (unsigned long)mfx_motion.width, (unsigned long)mfx_motion.height, (unsigned long)mfx_motion.pixelFormat, jx, jy);
+        RN_LOG("MetalFX temporal scaler %lux%lu -> %lux%lu: %s (colour t%u %lux%lu fmt %lu, out u%u %lux%lu fmt %lu, depth %lux%lu fmt %lu, motion %lux%lu fmt %lu; jitter %g,%g)\n",
+               (unsigned long)w, (unsigned long)h, (unsigned long)ow, (unsigned long)oh, mfx ? "made" : "refused",
+               color_slot, (unsigned long)color.width, (unsigned long)color.height, (unsigned long)color.pixelFormat,
+               out_slot, (unsigned long)out.width, (unsigned long)out.height, (unsigned long)out.pixelFormat,
+               (unsigned long)mfx_depth.width, (unsigned long)mfx_depth.height, (unsigned long)mfx_depth.pixelFormat,
+               (unsigned long)mfx_motion.width, (unsigned long)mfx_motion.height, (unsigned long)mfx_motion.pixelFormat, jx, jy);
         { char t[500] = ""; for (int k = 0; k < 32; k++) { if (k < 12) snprintf(t + strlen(t), sizeof t - strlen(t), " %d", cb[k]); else snprintf(t + strlen(t), sizeof t - strlen(t), " %g", f[k]); }
-          RN_LOG("  FSR's constants:%s; the picture's texture %lux%lu\n", t, (unsigned long)out.width, (unsigned long)out.height); }
+          RN_LOG("  FSR's constants:%s; u0=%lux%lu/%lu u1=%lux%lu/%lu\n", t,
+                 (unsigned long)(u0 ? u0.width : 0), (unsigned long)(u0 ? u0.height : 0), (unsigned long)(u0 ? u0.pixelFormat : 0),
+                 (unsigned long)(u1 ? u1.width : 0), (unsigned long)(u1 ? u1.height : 0), (unsigned long)(u1 ? u1.pixelFormat : 0)); }
+        static int bindings_logged;
+        if (!bindings_logged++) for (int i = 0; i < dump_ncs; i++) RN_LOG("  accumulate binding %c%u: %lux%lu fmt %lu\n", dump_cs[i].write ? 'u' : 't', dump_cs[i].slot, (unsigned long)dump_cs[i].t.width, (unsigned long)dump_cs[i].t.height, (unsigned long)dump_cs[i].t.pixelFormat);
         if (!mfx) { mfx_key[0] = 0; mfx_fail("the scaler was refused"); return 0; }
     }
     id<MTLTexture> target = out;
@@ -1489,7 +1565,9 @@ static int mfx_upscale(RnShader *sh) {
     if (cycle > 0) { static int was = -1; int v = (int)((CACurrentMediaTime() - t0) / cycle) % 4; static const float sx[4] = { -1, 1, -1, 1 }, sy[4] = { -1, 1, 1, -1 };
         js[0] = sx[v]; js[1] = sy[v]; if (v != was) { was = v; mfx_reset = 1; RN_LOG("MetalFX: jitter factors %g,%g\n", js[0], js[1]); } }
     end_pass();
-    id<MTLTexture> c = mfx_fit(color, w, h, 0), dp = mfx_fit(mfx_depth, w, h, 1), mv = mfx_fit(mfx_motion, w, h, 2);
+    id<MTLTexture> c = mfx_fit(color, w, h, mfx.colorTextureUsage, 0);
+    id<MTLTexture> dp = mfx_fit(mfx_depth, w, h, mfx.depthTextureUsage, 1);
+    id<MTLTexture> mv = mfx_fit(mfx_motion, w, h, mfx.motionTextureUsage, 2);
     mfx.colorTexture = c; mfx.depthTexture = dp; mfx.motionTexture = mv; mfx.outputTexture = target;
     mfx.jitterOffsetX = js[0] * jx; mfx.jitterOffsetY = js[1] * jy;
     // FSR's dilated motion vectors: a fraction of the picture, towards where the pixel was (MetalFX's direction too)
@@ -1497,15 +1575,14 @@ static int mfx_upscale(RnShader *sh) {
     mfx.depthReversed = YES; mfx.reset = mfx_reset != 0; mfx_reset = 0;
     [mfx encodeToCommandBuffer:rn_cmd()];
     if (target != out) { id<MTLBlitCommandEncoder> blit = [rn_cmd() blitCommandEncoder]; [blit copyFromTexture:target sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ow, oh, 1) toTexture:out destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)]; [blit endEncoding]; }
-    // the pass writes the picture twice (what the engine shows, and FSR's own history): which register is which is not known, so both get it
-    for (int i = 0; i < dump_ncs; i++) { id<MTLTexture> t = dump_cs[i].t;
-        if (!dump_cs[i].write || t == out || t.pixelFormat != out.pixelFormat || t.width != out.width || t.height != out.height) continue;
+    // Also mirror to u0 (rw_internal_upscaled_color) when compatible, in case a later pass (e.g. RCAS) reads it
+    if (u0 && u0 != out && u0.pixelFormat == out.pixelFormat && u0.width >= ow && u0.height >= oh) {
         id<MTLBlitCommandEncoder> blit = [rn_cmd() blitCommandEncoder];
-        [blit copyFromTexture:target sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ow, oh, 1) toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [blit copyFromTexture:target sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ow, oh, 1) toTexture:u0 destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
         [blit endEncoding];
-        static int once; if (!once++) RN_LOG("MetalFX: the picture also goes to the pass's u%u\n", dump_cs[i].slot);
     }
     mfx_frame_depth = dp; mfx_frame_motion = mv; mfx_jitter[0] = js[0] * jx; mfx_jitter[1] = js[1] * jy; mfx_stamp++;
+    mfx_depth = mfx_motion = nil;
     return 1;
 }
 uint64_t rn_metalfx_stamp(void) { return mfx_stamp; }     // (rn_cvar.c: changes with each upscale)
@@ -1520,21 +1597,20 @@ int rn_metalfx_frame(void **depth, void **motion, float jitter[2], float *tan_ha
 void rn_fsr_watch_set(int on) { if (on != mfx_watch) RN_LOG("FSR 3: its depth and motion vectors are %s for the frames between\n", on ? "noted" : "no longer noted"); mfx_watch = on; if (!on && !mfx_on) mfx_frame_depth = mfx_frame_motion = nil; }
 static void mfx_note(RnShader *sh) {
     if (!mfx_depth || !mfx_motion) return;
-    NSUInteger w = MIN(mfx_depth.width, mfx_motion.width), h = MIN(mfx_depth.height, mfx_motion.height);
-    const int32_t *cb = NULL; NSUInteger len = 0;
-    for (int k = 0; k < 4 && !cb; k++) { const int32_t *q = cs_constants(sh, k, &len); if (q && len >= 128 && q[0] > 0 && q[0] <= (int32_t)w && q[1] > 0 && q[1] <= (int32_t)h && (q[0] + 2 >= (int32_t)w)) cb = q; }
+    NSUInteger dw = MIN(mfx_depth.width, mfx_motion.width), dh = MIN(mfx_depth.height, mfx_motion.height);
+    const int32_t *cb = mfx_fsr_constants(sh, dw, dh, NULL, NULL);
     if (!cb) return;        // (not FSR's pass)
-    w = cb[0]; h = cb[1];
+    NSUInteger w = (NSUInteger)cb[0], h = (NSUInteger)cb[1];
     float f[32]; memcpy(f, cb, sizeof f);
     end_pass();
-    mfx_frame_depth = mfx_fit(mfx_depth, w, h, 1); mfx_frame_motion = mfx_fit(mfx_motion, w, h, 2);
+    mfx_frame_depth = mfx_fit(mfx_depth, w, h, MTLTextureUsageShaderRead, 1); mfx_frame_motion = mfx_fit(mfx_motion, w, h, MTLTextureUsageShaderRead, 2);
     mfx_jitter[0] = f[16]; mfx_jitter[1] = f[17]; mfx_tan_half_fov = f[26]; mfx_stamp++;
     static int once; if (!once++) RN_LOG("FSR 3: frames between from its depth and motion vectors, %lux%lu (jitter %g,%g)\n", (unsigned long)w, (unsigned long)h, f[16], f[17]);
 }
 // 0: dispatch as usual; 1: the dispatch is not wanted
 static int mfx_dispatch(RnRes *cs, RnShader *sh) {
     int role = mfx_role(cs->name);
-    if (!mfx_on || !role) return 0;
+    if (!mfx_on) return 0;
     if (role == 'p') {
         id<MTLTexture> d = nil, m = nil;
         for (int i = 0; i < dump_ncs; i++) if (dump_cs[i].write) { id<MTLTexture> t = dump_cs[i].t;
@@ -1543,7 +1619,57 @@ static int mfx_dispatch(RnRes *cs, RnShader *sh) {
         return 0;
     }
     if (role == 's') return 1;
-    return mfx_upscale(sh);
+    if (role == 'a') return mfx_upscale(sh);
+    if (strcmp(sh->entry, "CS") != 0) return 0;
+    // Dynamic FSR 3.1 prepare/dilate detection: writes R32Float depth + RG16Float motion of matching size with cbFSR3Upscaler
+    id<MTLTexture> pd = nil, pm = nil;
+    for (int i = 0; i < dump_ncs; i++) if (dump_cs[i].write) {
+        id<MTLTexture> t = dump_cs[i].t;
+        if (t.pixelFormat == MTLPixelFormatR32Float) pd = t;
+        else if (t.pixelFormat == MTLPixelFormatRG16Float) pm = t;
+    }
+    if (pd && pm && pd.width == pm.width && pd.height == pm.height) {
+        NSUInteger ow = 0, oh = 0;
+        const int32_t *cb = mfx_fsr_constants(sh, pd.width, pd.height, &ow, &oh);
+        if (cb) {
+            mfx_depth = pd; mfx_motion = pm;
+            mfx_w = (NSUInteger)cb[0]; mfx_h = (NSUInteger)cb[1]; mfx_ow = ow; mfx_oh = oh;
+            static int prep_logged;
+            if (!prep_logged++) RN_LOG("MetalFX: detected FSR3 prepare/dilate shader %.12s (%lux%lu -> %lux%lu)\n", cs->name, (unsigned long)mfx_w, (unsigned long)mfx_h, (unsigned long)mfx_ow, (unsigned long)mfx_oh);
+            return 0;
+        }
+    }
+    // Dynamic FSR 3.1 accumulate & intermediate pass handling (armed between prepare/dilate and accumulate in this frame)
+    if (mfx_depth && mfx_motion && mfx_w && mfx_h) {
+        NSUInteger ow = 0, oh = 0;
+        const int32_t *cb = mfx_fsr_constants(sh, mfx_w, mfx_h, &ow, &oh);
+        if (cb && (NSUInteger)cb[0] == mfx_w && (NSUInteger)cb[1] == mfx_h) {
+            int has_u2 = 0, has_color_uav = 0, has_color_srv = 0;
+            for (int i = 0; i < dump_ncs; i++) {
+                id<MTLTexture> t = dump_cs[i].t;
+                if (dump_cs[i].write) {
+                    if (dump_cs[i].slot == 2) has_u2 = 1;
+                    if ((dump_cs[i].slot == 0 || dump_cs[i].slot == 1) && mfx_is_color_fmt(t.pixelFormat) && t.width >= ow && t.height >= oh) has_color_uav = 1;
+                } else if (dump_cs[i].slot != 3 && mfx_is_color_fmt(t.pixelFormat) && t.width >= mfx_w && t.height >= mfx_h) {
+                    has_color_srv = 1;
+                }
+            }
+            // FFXRHIAccumulateCS: 8x8x1, writes u0/u1 (upscaled colour) + u2 (rw_new_locks), reads jittered colour at render size
+            if (sh->tg[0] == 8 && sh->tg[1] == 8 && sh->tg[2] == 1 && has_u2 && has_color_uav && has_color_srv) {
+                static int acc_logged;
+                if (!acc_logged++) RN_LOG("MetalFX: detected FSR3 accumulate shader %.12s (%lux%lu -> %lux%lu)\n", cs->name, (unsigned long)mfx_w, (unsigned long)mfx_h, (unsigned long)ow, (unsigned long)oh);
+                return mfx_upscale(sh);
+            }
+            // Once MetalFX temporal scaler is active, skip FSR 3.1's private history/luma/reactivity passes between prepare and accumulate
+            if (mfx && !has_color_uav) {
+                static char skipped[16][13]; static int nskipped_fsr;
+                int k = 0; while (k < nskipped_fsr && strncmp(skipped[k], cs->name, 12)) k++;
+                if (k == nskipped_fsr && nskipped_fsr < 16) { snprintf(skipped[nskipped_fsr++], 13, "%.12s", cs->name); RN_LOG("MetalFX: skipping unused FSR3 pass %.12s\n", cs->name); }
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 // RT_RN_LOG_CS=1 (with a frame dump and RT_RN_DUMP_CS_INPUTS=1): a line for each dispatch of the dumped frame: shader,
 // entry point, the engine's event, and the textures it reads and writes
@@ -1566,7 +1692,7 @@ static void ctx_DispatchComputeShader(CPU *c) {
     if ((mfx_on || mfx_watch) && mfx_dispatch(cs, sh)) return;
     if (x && y && z) [X.cenc dispatchThreadgroups:MTLSizeMake(x, y, z) threadsPerThreadgroup:MTLSizeMake(sh->tg[0], sh->tg[1], sh->tg[2])];
     ndispatch++;
-    if (mfx_watch || mfx_on) {     // FSR's pass that writes dilated depth and motion vectors, whichever variant of its shader: known by those two textures (and by FSR's constants, in mfx_note)
+    if (mfx_watch && !mfx_on) {     // FSR 3 upscaling with MetalFX Frame Generation: capture dilated depth & motion vectors
         id<MTLTexture> d = nil, m = nil;
         for (int i = 0; i < dump_ncs; i++) if (dump_cs[i].write) { id<MTLTexture> t = dump_cs[i].t;
             if (t.pixelFormat == MTLPixelFormatR32Float) d = t; else if (t.pixelFormat == MTLPixelFormatRG16Float) m = t; }

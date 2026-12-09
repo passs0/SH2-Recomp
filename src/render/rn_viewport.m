@@ -403,14 +403,15 @@ static void ctx_EndDrawingViewport(CPU *c) {
         if (want_shot) shot(src, every > 0 ? shot_name : n);
         if (fg_on && n % 600 == 0) RN_LOG("MetalFX frame generation: %llu pictures made between frames so far\n", (unsigned long long)fg_shown);
         if (n == 1 || n % 600 == 0) {
-            uint64_t nb, bb, nt, tb, sh[4], ps[6], dr[8];
+            uint64_t nb, bb, nt, tb, sh[4], ps[6], ar[2], dr[8];
             rn_buffer_stats(&nb, &bb); rn_texture_stats(&nt, &tb); rn_shader_stats(sh); rn_pipeline_stats(ps); rn_draw_stats(dr);
+            { extern void rn_pipeline_archive_stats(uint64_t s[2]); rn_pipeline_archive_stats(ar); }
             { extern void rn_texture_census(void); rn_texture_census(); }
             RN_LOG("present %llu: %llu buffers (%llu MB), %llu textures (%llu MB); shaders %llu converted, %llu cached, %llu failed; "
-                   "pipelines %llu graphics, %llu compute, %llu refused, %.1f s in Metal\n", (unsigned long long)n, (unsigned long long)nb,
+                   "pipelines %llu graphics, %llu compute, %llu refused (%llu archive hits, %llu misses), %.1f s in Metal\n", (unsigned long long)n, (unsigned long long)nb,
                    (unsigned long long)(bb >> 20), (unsigned long long)nt, (unsigned long long)(tb >> 20), (unsigned long long)sh[0],
                    (unsigned long long)sh[1], (unsigned long long)sh[2], (unsigned long long)ps[0], (unsigned long long)ps[3],
-                   (unsigned long long)(ps[1] + ps[4]), rn_pipeline_seconds());
+                   (unsigned long long)(ps[1] + ps[4]), (unsigned long long)ar[0], (unsigned long long)ar[1], rn_pipeline_seconds());
             { id<MTLDevice> dv = (__bridge id<MTLDevice>)rn_gpu.mtl; extern size_t rn_later_count(void);
               RN_LOG("  memory: Metal says %llu MB allocated on the device (buffers and textures counted here: %llu MB); %zu objects waiting to be released\n",
                      (unsigned long long)(dv.currentAllocatedSize >> 20), (unsigned long long)((bb + tb) >> 20), rn_later_count()); rn_track_report();

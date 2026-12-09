@@ -2,10 +2,15 @@
 // each FRHIComputePipelineState, from the converted shaders (rn_shader.m) and the state objects (rn_state.m). The
 // engine creates nearly all of them during its start-up precompile of the game's recorded pipelines.
 #import <Metal/Metal.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 #include <metal_irconverter/metal_irconverter.h>
 #include "rn.h"
+#include "game.h"
 
 // FGraphicsPipelineStateInitializer (RHIResources.h; the layout was checked against live data: it is stock 5.1.1)
 enum { PI_VERTEX_DECL = 0x00, PI_VS = 0x08, PI_PS = 0x10, PI_SHADERS_END = 0x30, PI_BLEND = 0x30, PI_RASTERIZER = 0x38,
@@ -14,12 +19,146 @@ enum { PI_VERTEX_DECL = 0x00, PI_VS = 0x08, PI_PS = 0x10, PI_SHADERS_END = 0x30,
 enum { VERTEX_BUFFER0 = 6, STAGE_IN_ATTRIBUTE0 = 11, ZERO_BUFFER = 6 + 17 };   // the converter's kIRVertexBufferBindPoint, kIRStageInAttributeStartIndex
 
 static _Atomic uint64_t g_made, g_refused, g_missing, c_made, c_refused, c_missing, nanos;
+static _Atomic uint64_t ar_hits, ar_misses, ar_dirty, ar_last_add_ns;
+static id<MTLBinaryArchive> ar;
+static int ar_loaded;
+static char ar_path[1024];
+static pthread_rwlock_t ar_rw = PTHREAD_RWLOCK_INITIALIZER;
+static pthread_once_t ar_once = PTHREAD_ONCE_INIT;
+
 void rn_pipeline_stats(uint64_t s[6]) { s[0] = g_made; s[1] = g_refused; s[2] = g_missing; s[3] = c_made; s[4] = c_refused; s[5] = c_missing; }
+void rn_pipeline_archive_stats(uint64_t s[2]) { s[0] = ar_hits; s[1] = ar_misses; }
 double rn_pipeline_seconds(void) { return nanos / 1e9; }
 static uint64_t now(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC); }
 static void refused(const char *what, NSError *e) {
     static _Atomic int n;
     if (n++ < 12) RN_LOG("Metal refuses a %s pipeline: %s\n", what, e.localizedDescription.UTF8String);
+}
+
+static void archive_flush_now(void) {
+    if (!ar || !atomic_load(&ar_dirty)) return;
+    @autoreleasepool {
+        pthread_rwlock_wrlock(&ar_rw);
+        uint64_t added = atomic_exchange(&ar_dirty, 0);
+        if (!added) { pthread_rwlock_unlock(&ar_rw); return; }
+        char tmp[1100];
+        snprintf(tmp, sizeof tmp, "%s.%d.tmp", ar_path, getpid());
+        uint64_t t0 = now();
+        NSError *se = nil;
+        BOOL ok = [ar serializeToURL:[NSURL fileURLWithPath:@(tmp)] error:&se];
+        pthread_rwlock_unlock(&ar_rw);
+        if (ok) {
+            if (rename(tmp, ar_path) == 0) {
+                struct stat st;
+                double mb = (stat(ar_path, &st) == 0) ? st.st_size / 1048576.0 : 0.0;
+                RN_LOG("pipeline archive: saved %llu new pipelines (%.1f MB in %.2f s)\n",
+                       (unsigned long long)added, mb, (now() - t0) / 1e9);
+            } else {
+                unlink(tmp);
+            }
+        } else {
+            unlink(tmp);
+            static _Atomic int logged;
+            if (!logged++) RN_LOG("pipeline archive: serialize failed: %s\n", se ? se.localizedDescription.UTF8String : "unknown");
+        }
+    }
+}
+
+static void *archive_saver(void *arg) {
+    (void)arg;
+    pthread_setname_np("PipelineArchiveSaver");
+    for (;;) {
+        sleep(2);
+        uint64_t d = atomic_load(&ar_dirty);
+        if (!d) continue;
+        uint64_t age = now() - atomic_load(&ar_last_add_ns);
+        if (age >= 3000000000ULL || d >= 8000) archive_flush_now();
+    }
+    return NULL;
+}
+
+static void archive_init(void) {
+    const char *off = getenv("RT_RN_NO_PIPELINE_CACHE");
+    if (off && atoi(off)) return;
+    id<MTLDevice> mtl = (__bridge id<MTLDevice>)rn_gpu.mtl;
+    if (!mtl) return;
+    @autoreleasepool {
+        const char *home = getenv("HOME") ? getenv("HOME") : "/tmp";
+        char dir[1024];
+        snprintf(dir, sizeof dir, "%s/Library/Caches/%s", home, rt_game.data_name);
+        mkdir(dir, 0755);
+        snprintf(ar_path, sizeof ar_path, "%s/pipelines.metallib", dir);
+        struct stat st;
+        if (stat(ar_path, &st) == 0 && st.st_size > 0) {
+            MTLBinaryArchiveDescriptor *ad = [MTLBinaryArchiveDescriptor new];
+            ad.url = [NSURL fileURLWithPath:@(ar_path)];
+            NSError *e = nil;
+            ar = [mtl newBinaryArchiveWithDescriptor:ad error:&e];
+            if (ar) {
+                ar_loaded = 1;
+                RN_LOG("pipeline archive: loaded %s (%.1f MB)\n", ar_path, st.st_size / 1048576.0);
+            } else {
+                RN_LOG("pipeline archive: discarding incompatible/corrupt %s (%s)\n", ar_path, e ? e.localizedDescription.UTF8String : "unknown");
+                unlink(ar_path);
+            }
+        }
+        if (!ar) {
+            MTLBinaryArchiveDescriptor *ad = [MTLBinaryArchiveDescriptor new];
+            NSError *e = nil;
+            ar = [mtl newBinaryArchiveWithDescriptor:ad error:&e];
+            if (ar) RN_LOG("pipeline archive: starting fresh at %s\n", ar_path);
+            else RN_LOG("pipeline archive: unavailable (%s)\n", e ? e.localizedDescription.UTF8String : "unknown");
+        }
+        if (ar) {
+            atexit(archive_flush_now);
+            pthread_t th;
+            if (pthread_create(&th, NULL, archive_saver, NULL) == 0) pthread_detach(th);
+        }
+    }
+}
+
+static id<MTLRenderPipelineState> make_render_pso(id<MTLDevice> mtl, MTLRenderPipelineDescriptor *d, NSError **e) {
+    pthread_once(&ar_once, archive_init);
+    if (!ar) return [mtl newRenderPipelineStateWithDescriptor:d error:e];
+    d.binaryArchives = @[ ar ];
+    pthread_rwlock_rdlock(&ar_rw);
+    if (ar_loaded) {
+        id<MTLRenderPipelineState> s = [mtl newRenderPipelineStateWithDescriptor:d options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:nil];
+        if (s) { pthread_rwlock_unlock(&ar_rw); ar_hits++; return s; }
+    }
+    ar_misses++;
+    id<MTLRenderPipelineState> s = nil;
+    if ([ar addRenderPipelineFunctionsWithDescriptor:d error:nil]) {
+        s = [mtl newRenderPipelineStateWithDescriptor:d options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:e];
+        ar_dirty++;
+        atomic_store(&ar_last_add_ns, now());
+    }
+    if (!s) s = [mtl newRenderPipelineStateWithDescriptor:d error:e];
+    pthread_rwlock_unlock(&ar_rw);
+    return s;
+}
+
+static id<MTLComputePipelineState> make_compute_pso(id<MTLDevice> mtl, id<MTLFunction> f, NSError **e) {
+    pthread_once(&ar_once, archive_init);
+    if (!ar) return [mtl newComputePipelineStateWithFunction:f error:e];
+    MTLComputePipelineDescriptor *cd = [MTLComputePipelineDescriptor new];
+    cd.computeFunction = f;
+    cd.binaryArchives = @[ ar ];
+    pthread_rwlock_rdlock(&ar_rw);
+    if (ar_loaded) {
+        id<MTLComputePipelineState> s = [mtl newComputePipelineStateWithDescriptor:cd options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:nil];
+        if (s) { pthread_rwlock_unlock(&ar_rw); ar_hits++; return s; }
+    }
+    ar_misses++;
+    id<MTLComputePipelineState> s = nil;
+    if ([ar addComputePipelineFunctionsWithDescriptor:cd error:nil]) {
+        s = [mtl newComputePipelineStateWithDescriptor:cd options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:e];
+        ar_dirty++;
+        atomic_store(&ar_last_add_ns, now());
+    }
+    if (!s) s = [mtl newComputePipelineStateWithFunction:f error:e];
+    pthread_rwlock_unlock(&ar_rw);
+    return s;
 }
 
 // The shader's Metal function, made once. A pixel shader that is blended with its second output (dual-source
@@ -192,7 +331,7 @@ static void rhi_CreateGraphicsPipelineState(CPU *c) {
             if (ps) state = CFBridgingRelease(rn_geometry_pipeline(vs, gs, ps, el, (__bridge void *)md, &geo, why, sizeof why));
             if (!state) { static _Atomic int n; if (n++ < 8) RN_LOG("a pipeline with a geometry shader is not built: %s\n", why); }
         } else
-        state = [(__bridge id<MTLDevice>)rn_gpu.mtl newRenderPipelineStateWithDescriptor:d error:&e];
+        state = make_render_pso((__bridge id<MTLDevice>)rn_gpu.mtl, d, &e);
         if (!state && dual && ps && !gs) {
             // The blend state reads the pixel shader's second output and the shader has none. D3D accepts that (the
             // value is undefined; drivers give zero): blend as if it were zero.
@@ -205,7 +344,7 @@ static void rhi_CreateGraphicsPipelineState(CPU *c) {
             }
             d.fragmentFunction = function(ps, 0);
             { static _Atomic int n; if (n++ < 6) RN_LOG("dual-source blending without a second output: %s (%s)\n", ((RnShader *)ps->data)->entry, e.localizedDescription.UTF8String); }
-            state = [(__bridge id<MTLDevice>)rn_gpu.mtl newRenderPipelineStateWithDescriptor:d error:&e];
+            state = make_render_pso((__bridge id<MTLDevice>)rn_gpu.mtl, d, &e);
         }
         nanos += now() - t0;
         if (state) {
@@ -230,7 +369,7 @@ static void rhi_CreateComputePipelineState(CPU *c) {
     else @autoreleasepool {
         NSError *e = nil; uint64_t t0 = now();
         id<MTLFunction> f = function(cs, 0);
-        if (f) state = [(__bridge id<MTLDevice>)rn_gpu.mtl newComputePipelineStateWithFunction:f error:&e];
+        if (f) state = make_compute_pso((__bridge id<MTLDevice>)rn_gpu.mtl, f, &e);
         nanos += now() - t0;
         if (state) c_made++; else { c_refused++; if (e) refused("compute", e); }
     }
