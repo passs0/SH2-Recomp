@@ -5,3 +5,6 @@
 # 142c86102: mov ecx, 0x20 (older files: the FString just read, at rsp+0x50). guest code is called: on a stack below this function's.
 0x142c85fd4 R_rcx = (uint64_t)(rd64((uint64_t)(R_rsi))); { extern void rn_text_fix(CPU *, uint64_t); uint64_t keep = C.rsp; C.rsp = R_rsp - 0x400; rn_text_fix(&C, R_rcx); C.rsp = keep; }
 0x142c86102 { extern void rn_text_fix(CPU *, uint64_t); uint64_t keep = C.rsp; C.rsp = R_rsp - 0x400; rn_text_fix(&C, R_rsp + 0x50); C.rsp = keep; } R_rcx = (uint32_t)((uint32_t)0x20ull);
+# UUserManager::Login (F_141228580): when no GOG account is signed in, always take the offline-account branch
+# (F_141225d40(this, 1)) instead of showing the OnShowAskNoUser popup.
+0x141228808 zf = 1;

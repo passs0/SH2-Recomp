@@ -117,10 +117,25 @@ static void metalfx(CPU *c) {
     if (on != was) RN_LOG("MetalFX: the menu's DLSS is %s (quality %d)\n", on ? "on" : "off", q);
     if (on) {
         if (!get_int(c, fsr)) set_var(c, fsr, 1, SET_BY_GAME);
-        if (on != was) { static uint64_t sh; if (!sh) sh = find(c, "r.FidelityFX.FSR3.Sharpness"); if (sh) set_var(c, sh, 0, SET_BY_GAME); }       // (FSR's sharpening off: see below)
+        if (on != was) {
+            static uint64_t sh, mb;
+            if (!sh) sh = find(c, "r.FidelityFX.FSR3.Sharpness");
+            if (sh) set_var(c, sh, 0, SET_BY_GAME);       // (FSR's sharpening off: see below)
+            // FSR 3.1's AdjustMipBias shifts texture LOD by an extra -1.0 tuned for FSR's own luma-stability filter;
+            // under MetalFX that extra negative bias causes texture shimmering/aliasing.
+            const char *keep_mb = getenv("RT_RN_MFX_MIPBIAS");
+            if (!(keep_mb && atoi(keep_mb))) {
+                if (!mb) mb = find(c, "r.FidelityFX.FSR3.AdjustMipBias");
+                if (mb) set_var(c, mb, 0, SET_BY_GAME);
+            }
+        }
         // DLSS: -2 ultra performance, -1 performance, 0 balanced, 1 quality, 2 ultra quality, 3 native; FSR 3: 0 native, 1 quality .. 4 ultra performance
         if (mode && (q != was_q || on != was)) { int m = q >= 3 ? 0 : q >= 1 ? 1 : q == 0 ? 2 : q == -1 ? 3 : 4; set_var(c, mode, m, SET_BY_GAME); RN_LOG("MetalFX: FSR 3 quality mode %d for the size rendered\n", m); }
-    } else if (was == 1 && !force) set_var(c, fsr, 0, SET_BY_GAME);       // ours to undo; the game sets it again if FSR is what was chosen
+    } else if (was == 1 && !force) {
+        set_var(c, fsr, 0, SET_BY_GAME);       // ours to undo; the game sets it again if FSR is what was chosen
+        static uint64_t mb; if (!mb) mb = find(c, "r.FidelityFX.FSR3.AdjustMipBias");
+        if (mb) set_var(c, mb, 1, SET_BY_GAME);
+    }
     was = on; was_q = q;
     rn_metalfx_set(on);
     // frame generation: the game's choice for DLSS (listed by F_1412161a0's cached answer) or FSR 3, made with MetalFX while it upscales
