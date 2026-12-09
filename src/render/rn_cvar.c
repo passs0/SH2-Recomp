@@ -241,10 +241,13 @@ static void chosen_resolution(CPU *c) {
 }
 static void apply_tuning(CPU *c) {
     apply(c, "r.Streaming.PoolSize=1536,"
-             "r.Shadow.Virtual.Enable=0,r.Shadow.MaxResolution=512,r.Shadow.CSM.MaxCascades=2,r.Shadow.DistanceScale=0.6,"
+             "r.Shadow.Virtual.Enable=0,r.Shadow.MaxResolution=256,r.Shadow.MaxCSMResolution=512,"
+             "r.Shadow.CSM.MaxCascades=2,r.Shadow.DistanceScale=0.6,r.Shadow.RadiusThreshold=0.04,"
+             "r.Shadow.CachedShadowsCastFromMovablePrimitives=0,"
              "r.Lumen.ScreenProbeGather.DownsampleFactor=64,r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution=16,"
              "r.Lumen.Reflections.Allow=0,r.LumenScene.Radiosity.ProbeSpacing=8,"
-             "r.VolumetricFog.GridPixelSize=32,r.VolumetricFog.GridSizeZ=32,"
+             "r.VolumetricFog.GridPixelSize=32,r.VolumetricFog.GridSizeZ=32,r.VolumetricCloud=0,"
+             "r.SSR.Quality=0,r.Nanite.MaxPixelsPerEdge=3,"
              "r.LensFlareQuality=0,r.BloomQuality=2,r.AmbientOcclusionLevels=0,r.DepthOfFieldQuality=0,r.MotionBlurQuality=0,"
              "r.StaticMeshLODDistanceScale=2.5,foliage.LODDistanceScale=0.4,r.SkeletalMeshLODBias=1");
 }
