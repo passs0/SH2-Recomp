@@ -24,6 +24,18 @@
 - **Controller & audio fixes:** Maps DualSense and DualShock touchpad clicks to the inventory and fixes a macOS WASAPI audio startup crash.
 - **Built-in cheats & tuning:** Use the **Cheats** menu bar item or press `F5` (God Mode), `F6` (Unlimited Ammo), or `F7` (Low Mesh Detail).
 
+## Performance (M2 Pro)
+
+Measured on an **M2 Pro** (Epic preset, MetalFX Balanced, Frame Interpolation on):
+
+| Target | Input Res | Native Render | Interpolated | GPU Time | Memory |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **720p** (`1280×720`) | `753×424` | ~36 FPS | ~71 FPS | ~10.9 ms | ~3.7 GB Metal / ~5.6 GB App |
+| **1080p** (`1920×1080`) | `1130×636` | ~29–32 FPS | ~58–63 FPS | ~14.1–14.6 ms | ~5.0 GB Metal / ~8.7 GB App |
+
+- **Playable with Frame Generation, heavy natively:** Native rendering sits around **29–36 FPS** due to UE5.1's heavy Nanite/Lumen/VSM workload and single-threaded RHI command encoding; MetalFX Frame Interpolation brings output to **~60 FPS** at 1080p.
+- **Shader/pipeline hitches:** New areas still compile DXIL → Metal shaders on first encounter (~1.2 GB cached across 9 shards after a session), so first-time traversal can hitch briefly before smoothing out on repeat runs.
+
 ## Install
 
 Requires an Apple Silicon Mac (16 GB unified memory recommended), macOS 15.0+ (macOS 26.0+ for MetalFX frame generation), your own GOG Windows copy of *SILENT HILL 2* (`1.0.10`, build `79785`), Apple Command Line Tools, Python 3, [Metal Shader Converter](https://developer.apple.com/metal/shader-converter/), and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home).
