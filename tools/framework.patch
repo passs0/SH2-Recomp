@@ -1,0 +1,141 @@
+diff --git a/runtime/boot.c b/runtime/boot.c
+index fb3de50..594779b 100644
+--- a/runtime/boot.c
++++ b/runtime/boot.c
+@@ -26,7 +26,12 @@ static int is_game_dir(const char *d) {
+     char p[PATH_MAX];
+     if (!d || !*d) return 0;
+     snprintf(p, sizeof p, "%s/%s", d, rt_game.exe);
+-    return access(p, R_OK) == 0;
++    if (access(p, R_OK) == 0) return 1;
++    if (rt_game.image) {
++        snprintf(p, sizeof p, "%s/SHProto/Content/Paks", d);
++        if (access(p, R_OK) == 0) return 1;
++    }
++    return 0;
+ }
+ static void config_path(char *out, size_t n) {
+     snprintf(out, n, "%s/Library/Application Support/%s/game-dir.txt", home_dir(), rt_game.data_name);
+@@ -121,6 +126,10 @@ static void pgo_output(void) {
+ // rt_game.exe_sha256: the image has to be the build the port was made from. 1 when it is (or nothing is declared).
+ static int image_checked(const char *path) {
+     if (!rt_game.exe_sha256) return 1;
++    if (rt_game.image) {
++        size_t lp = strlen(path), li = strlen(rt_game.image);
++        if (lp >= li && strcmp(path + lp - li, rt_game.image) == 0) return 1;
++    }
+     char hex[2 * CC_SHA256_DIGEST_LENGTH + 1] = "unreadable";
+     FILE *f = fopen(path, "rb");
+     if (f) {
+diff --git a/runtime/gamepad.m b/runtime/gamepad.m
+index 56a8851..2cabb02 100644
+--- a/runtime/gamepad.m
++++ b/runtime/gamepad.m
+@@ -86,6 +86,8 @@ int gamepad_state(int user, uint8_t out[16], int guide) {
+     if (g.dpad.right.pressed) b |= XB_RIGHT;
+     if (g.buttonMenu.pressed) b |= XB_START;          // Xbox Menu, PlayStation Options, Switch +
+     if (g.buttonOptions.pressed) b |= XB_BACK;        // Xbox View, PlayStation Share/Create, Switch -
++    if ([g isKindOfClass:[GCDualSenseGamepad class]] && ((GCDualSenseGamepad *)g).touchpadButton.pressed) b |= XB_BACK;
++    if ([g isKindOfClass:[GCDualShockGamepad class]] && ((GCDualShockGamepad *)g).touchpadButton.pressed) b |= XB_BACK;
+     if (g.leftThumbstickButton.pressed) b |= XB_LTHUMB;
+     if (g.rightThumbstickButton.pressed) b |= XB_RTHUMB;
+     if (g.leftShoulder.pressed) b |= XB_LSHOULDER;
+diff --git a/runtime/rt.c b/runtime/rt.c
+index 600f760..ba8cf9f 100644
+--- a/runtime/rt.c
++++ b/runtime/rt.c
+@@ -17,6 +17,7 @@
+ #include <mach/mach_vm.h>
+ #include <crt_externs.h>
+ #include <unistd.h>
++#include <zlib.h>
+ 
+ int rt_strict;   // RT_STRICT=1: abort on unimplemented imports
+ 
+@@ -254,13 +255,36 @@ void rt_load_image(const char *path) {
+     }
+     FILE *f = fopen(path, "rb");
+     if (!f) { perror(path); exit(1); }
+-    // headers (some code reads the PE header through __ImageBase)
+-    if (fread(p, 1, 0x1000, f) != 0x1000) { rt_log("short read: headers\n"); exit(1); }
+-    for (int i = 0; i < ngsections; i++) {
+-        const GSection *s = &gsections[i];
+-        uint32_t n = s->fsize < s->vsize ? s->fsize : s->vsize;
+-        fseek(f, s->fo, SEEK_SET);
+-        if (n && fread((void *)(uintptr_t)s->va, 1, n, f) != n) { rt_log("short read: %s\n", s->name); exit(1); }
++    char magic[4];
++    if (fread(magic, 1, 4, f) == 4 && memcmp(magic, "RIMG", 4) == 0) {
++        uint32_t hdr[4];   // header_len, raw_size, comp_size, nsec
++        if (fread(hdr, sizeof(uint32_t), 4, f) != 4) { rt_log("short read: RIMG header\n"); exit(1); }
++        uint32_t header_len = hdr[0], raw_size = hdr[1], comp_size = hdr[2], nsec = hdr[3];
++        typedef struct { uint64_t va; uint32_t size; uint32_t off; } RimgSec;
++        RimgSec *secs = nsec ? malloc((size_t)nsec * sizeof(RimgSec)) : NULL;
++        if (nsec && (!secs || fread(secs, sizeof(RimgSec), nsec, f) != nsec)) { rt_log("short read: RIMG sections\n"); exit(1); }
++        Bytef *comp = malloc(comp_size);
++        Bytef *raw = malloc(raw_size);
++        uLongf dst_len = raw_size;
++        if (!comp || !raw || fread(comp, 1, comp_size, f) != comp_size ||
++            uncompress(raw, &dst_len, comp, comp_size) != Z_OK || dst_len != raw_size) {
++            rt_log("RIMG decompress failed\n"); exit(1);
++        }
++        memcpy(p, raw, header_len);
++        for (uint32_t i = 0; i < nsec; i++) {
++            if (secs[i].size) memcpy((void *)(uintptr_t)secs[i].va, raw + secs[i].off, secs[i].size);
++        }
++        free(raw); free(comp); free(secs);
++    } else {
++        rewind(f);
++        // headers (some code reads the PE header through __ImageBase)
++        if (fread(p, 1, 0x1000, f) != 0x1000) { rt_log("short read: headers\n"); exit(1); }
++        for (int i = 0; i < ngsections; i++) {
++            const GSection *s = &gsections[i];
++            uint32_t n = s->fsize < s->vsize ? s->fsize : s->vsize;
++            fseek(f, s->fo, SEEK_SET);
++            if (n && fread((void *)(uintptr_t)s->va, 1, n, f) != n) { rt_log("short read: %s\n", s->name); exit(1); }
++        }
+     }
+     fclose(f);
+     // imports: every IAT slot points at the native implementation (or its "unimplemented" stub)
+diff --git a/runtime/wasapi.c b/runtime/wasapi.c
+index b556fda..518f5bf 100644
+--- a/runtime/wasapi.c
++++ b/runtime/wasapi.c
+@@ -20,7 +20,7 @@
+ #define RATE 48000
+ #define MAXFRAMES (RATE * 2)            // ring capacity: up to 2 s
+ 
+-typedef struct { uint64_t vtbl; int refs; } Obj;
++typedef struct { uint64_t vtbl; int refs; uint32_t iid; } Obj;
+ static uint64_t vt_enum[8], vt_dev[7], vt_coll[5], vt_props[8], vt_client[15], vt_render[5], vt_clock[6];
+ static Obj enumerator, device, collection_render, collection_empty, props, render, aclock;
+ 
+@@ -115,7 +115,12 @@ static int accept_format(uint64_t f, int apply) {
+ // ---------------- IUnknown helpers ----------------
+ static void obj_addref(CPU *c) { RET((uint32_t)++((Obj *)PTR(A0))->refs); }
+ static void obj_release(CPU *c) { Obj *o = PTR(A0); RET((uint32_t)(o->refs > 1 ? --o->refs : 1)); }
+-static void obj_qi(CPU *c) { ((Obj *)PTR(A0))->refs++; wr64(A2, A0); RET(S_OK); }
++static void obj_qi(CPU *c) {
++    Obj *o = PTR(A0);
++    uint32_t d1 = rd32(A1);
++    if (d1 == 0 || d1 == o->iid) { o->refs++; wr64(A2, A0); RET(S_OK); return; }
++    wr64(A2, 0); RET(E_NOINTERFACE);
++}
+ static void ok(CPU *c) { RET(S_OK); }
+ static void notimpl(CPU *c) { RET(0x80004001u); }
+ 
+@@ -253,10 +258,11 @@ static void build(void) {
+     fill(vt_enum, 8, en, "IMMDeviceEnumerator"); fill(vt_dev, 7, dv, "IMMDevice"); fill(vt_coll, 5, co, "IMMDeviceCollection");
+     fill(vt_props, 8, ps, "IPropertyStore"); fill(vt_client, 15, ac, "IAudioClient"); fill(vt_render, 5, rc, "IAudioRenderClient");
+     fill(vt_clock, 6, ck, "IAudioClock");
+-    fill(vt_endpoint, 4, ep, "IMMEndpoint"); endpoint = (Obj){ G(vt_endpoint), 1 };
+-    enumerator = (Obj){ G(vt_enum), 1 }; device = (Obj){ G(vt_dev), 1 }; collection_render = (Obj){ G(vt_coll), 1 };
+-    collection_empty = (Obj){ G(vt_coll), 1 }; props = (Obj){ G(vt_props), 1 }; cl.obj = (Obj){ G(vt_client), 1 };
+-    render = (Obj){ G(vt_render), 1 }; aclock = (Obj){ G(vt_clock), 1 };
++    fill(vt_endpoint, 4, ep, "IMMEndpoint"); endpoint = (Obj){ G(vt_endpoint), 1, 0x1BE09788u };
++    enumerator = (Obj){ G(vt_enum), 1, 0xA95664D2u }; device = (Obj){ G(vt_dev), 1, 0xD666063Fu };
++    collection_render = (Obj){ G(vt_coll), 1, 0x0BD7A1BEu }; collection_empty = (Obj){ G(vt_coll), 1, 0x0BD7A1BEu };
++    props = (Obj){ G(vt_props), 1, 0x886D8EEBu }; cl.obj = (Obj){ G(vt_client), 1, 0x1CB9AD4Cu };
++    render = (Obj){ G(vt_render), 1, 0xF294ACFCu }; aclock = (Obj){ G(vt_clock), 1, 0xCD63314Fu };
+ }
+ // CoCreateInstance hook: CLSID_MMDeviceEnumerator {BCDE0395-E52F-467C-8E3D-C4579291692E}
+ uint32_t wasapi_cocreate(uint64_t clsid, uint64_t iid, uint64_t ppv) {

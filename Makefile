@@ -108,7 +108,15 @@ endef
 $(foreach p,$(WWISE_PLUGINS),$(eval $(call WWISE_RULE,$(word 1,$(subst :, ,$(p))),$(word 2,$(subst :, ,$(p))),$(word 3,$(subst :, ,$(p))))))
 
 # Translating with another build's addresses would replace the wrong functions: refuse an unknown exe.
-gen: check-exe
+gen: patch-framework check-exe
+patch-framework:
+	@if [ -f tools/framework.patch ] && [ -d $(FW)/runtime ]; then \
+		patch -p1 -d $(FW) -f -R -s -C < tools/framework.patch >/dev/null 2>&1 || \
+		patch -p1 -d $(FW) -f -N -s < tools/framework.patch; \
+	fi
+.PHONY: patch-framework
+boot: patch-framework
+runtime: patch-framework
 check-exe:
 	@if [ "$(SKIP_EXE_CHECK)" = "1" ]; then \
 		echo "warning: skipping exe SHA-256 check (SKIP_EXE_CHECK=1)"; \
