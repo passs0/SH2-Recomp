@@ -18,7 +18,7 @@
 ## What it does
 
 - **GOG `1.0.10` ready:** Remapped for the GOG Windows build (`79785`) with Steam checks removed, launching straight into an offline account without a sign-in prompt.
-- **Native arm64 & Metal:** Unreal Engine 5.1 and game code run natively on Apple Silicon with authentic lighting, shadows, HDR output, and a compact `11.5 MB` game image.
+- **Native arm64 & Metal:** Unreal Engine 5.1 and game code run natively on Apple Silicon with authentic lighting, shadows, **true HDR10/EDR** (Rec. 2020 PQ output without the washed-out colors typical of Wine HDR), and a compact `11.5 MB` game image.
 - **MetalFX upscaling & frame generation:** Hooks FSR 3.1 to drive Apple MetalFX temporal scaling (with highlight clamping and mip-bias tuning) plus MetalFX frame interpolation on macOS 26+.
 - **Sharded pipeline cache:** Compiles and caches Metal pipelines in lock-free shards under `~/Library/Caches/sh2-recomp` to cut repeat-launch hitches.
 - **Controller & audio fixes:** Maps DualSense and DualShock touchpad clicks to the inventory and fixes a macOS WASAPI audio startup crash.
