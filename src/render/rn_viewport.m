@@ -348,13 +348,13 @@ static id<MTLTexture> framegen(id<MTLTexture> src, double *dt) {
 // A present that comes much later than the one before it is logged with what the renderer did in between (shaders
 // converted, pipelines built, textures made and streamed): what a hitch is made of.
 static void hitch_note(void) {
-    static double last; static uint64_t sh0, gp0, cp0, tx0, st0, n;
+    static double last, ms0; static uint64_t sh0, gp0, cp0, tx0, st0, n; double ms = rn_pipeline_seconds() * 1e3;
     double now = CACurrentMediaTime(), dt = last ? now - last : 0; last = now;
     uint64_t sh[4], ps[6], nt, tb, stt[3]; rn_shader_stats(sh); rn_pipeline_stats(ps); rn_texture_stats(&nt, &tb);
     { extern void rn_texture_streaming_stats(uint64_t s[3]); rn_texture_streaming_stats(stt); }
-    if (n++ > 600 && dt > 0.09) { static int logged; if (logged++ < 400) RN_LOG("hitch %.0f ms: +%llu shaders converted, +%llu graphics and +%llu compute pipelines, %+lld textures, +%llu streamed in\n", dt * 1e3,
+    if (n++ > 600 && dt > 0.09) { static int logged; if (logged++ < 400) RN_LOG("hitch %.0f ms (%.0f ms of it making pipelines): +%llu shaders converted, +%llu graphics and +%llu compute pipelines, %+lld textures, +%llu streamed in\n", dt * 1e3, ms - ms0,
         (unsigned long long)(sh[0] - sh0), (unsigned long long)(ps[0] - gp0), (unsigned long long)(ps[3] - cp0), (long long)nt - (long long)tx0, (unsigned long long)(stt[0] - st0)); }
-    sh0 = sh[0]; gp0 = ps[0]; cp0 = ps[3]; tx0 = nt; st0 = stt[0];
+    sh0 = sh[0]; gp0 = ps[0]; cp0 = ps[3]; tx0 = nt; st0 = stt[0]; ms0 = ms;
 }
 static void ctx_EndDrawingViewport(CPU *c) {
     hitch_note();
