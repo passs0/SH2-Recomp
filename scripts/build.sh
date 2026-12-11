@@ -77,4 +77,5 @@ printf '%s\n' "$GAME" > "$HOME/Library/Application Support/sh2-recomp/game-dir.t
 
 step 6 "Packaging the app"
 make -s app
+make -s pack-image
 echo "Built: $ROOT/build/SILENT HILL 2.app"
