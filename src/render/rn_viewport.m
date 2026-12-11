@@ -7,6 +7,8 @@
 #import <QuartzCore/CAEDRMetadata.h>
 #import <AppKit/AppKit.h>
 #include <pthread.h>
+#include <stdatomic.h>
+#include <unistd.h>
 #include <math.h>
 #include "rn.h"
 
@@ -347,17 +349,41 @@ static id<MTLTexture> framegen(id<MTLTexture> src, double *dt) {
 // void IRHICommandContext::RHIEndDrawingViewport(FRHIViewport *, bool bPresent, bool bLockToVsync)
 // A present that comes much later than the one before it is logged with what the renderer did in between (shaders
 // converted, pipelines built, textures made and streamed): what a hitch is made of.
-static void hitch_note(void) {
+// What the render thread's guest code was doing during a hitch: a thread notes the function it last entered (CPU.fn)
+// every 250 microseconds, and a hitch logs the functions it saw most.
+static CPU *hitch_cpu; static _Atomic uint32_t hitch_head; static uint64_t hitch_ring[1 << 14];
+static void *hitch_sampler(void *arg) {
+    for (;;) { usleep(250); CPU *c = hitch_cpu; if (c) { uint32_t h = atomic_fetch_add(&hitch_head, 1); hitch_ring[h & ((1 << 14) - 1)] = c->fn; } }
+    return NULL;
+}
+static void hitch_top(double secs, char *out, size_t n) {
+    uint32_t head = hitch_head, count = (uint32_t)(secs * 4000); if (count > (1 << 14) - 8) count = (1 << 14) - 8;
+    struct { uint64_t fn; uint32_t n; } top[512]; int nt = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint64_t f = hitch_ring[(head - 1 - i) & ((1 << 14) - 1)]; int k = 0;
+        while (k < nt && top[k].fn != f) k++;
+        if (k == nt && nt < 512) top[nt++] = (typeof(top[0])){ f, 0 };
+        if (k < nt) top[k].n++;
+    }
+    out[0] = 0; size_t len = 0;
+    for (int r = 0; r < 6 && nt; r++) {
+        int b = 0; for (int k = 1; k < nt; k++) if (top[k].n > top[b].n) b = k;
+        len += (size_t)snprintf(out + len, n - len, " F_%llx:%u", (unsigned long long)top[b].fn, top[b].n); top[b].n = 0;
+    }
+}
+static void hitch_note(CPU *c) {
+    static int started; if (!started) { started = 1; pthread_t t; pthread_create(&t, NULL, hitch_sampler, NULL); pthread_detach(t); }
+    hitch_cpu = c;
     static double last, ms0; static uint64_t sh0, gp0, cp0, tx0, st0, n; double ms = rn_pipeline_seconds() * 1e3;
     double now = CACurrentMediaTime(), dt = last ? now - last : 0; last = now;
     uint64_t sh[4], ps[6], nt, tb, stt[3]; rn_shader_stats(sh); rn_pipeline_stats(ps); rn_texture_stats(&nt, &tb);
     { extern void rn_texture_streaming_stats(uint64_t s[3]); rn_texture_streaming_stats(stt); }
-    if (n++ > 600 && dt > 0.09) { static int logged; if (logged++ < 400) RN_LOG("hitch %.0f ms (%.0f ms of it making pipelines): +%llu shaders converted, +%llu graphics and +%llu compute pipelines, %+lld textures, +%llu streamed in\n", dt * 1e3, ms - ms0,
+    if (n++ > 600 && dt > 0.09) { static int logged; char hot[400]; hitch_top(dt, hot, sizeof hot); if (logged++ < 400) RN_LOG("hot:%s\nhitch %.0f ms (%.0f ms of it making pipelines): +%llu shaders converted, +%llu graphics and +%llu compute pipelines, %+lld textures, +%llu streamed in\n", hot, dt * 1e3, ms - ms0,
         (unsigned long long)(sh[0] - sh0), (unsigned long long)(ps[0] - gp0), (unsigned long long)(ps[3] - cp0), (long long)nt - (long long)tx0, (unsigned long long)(stt[0] - st0)); }
     sh0 = sh[0]; gp0 = ps[0]; cp0 = ps[3]; tx0 = nt; st0 = stt[0]; ms0 = ms;
 }
 static void ctx_EndDrawingViewport(CPU *c) {
-    hitch_note();
+    hitch_note(c);
     if (getenv("RT_RN_HDR_PROBE")) { CPU saved = *c; hdr_probe(c); *c = saved; }
     pthread_mutex_lock(&mu);
     Viewport *v = find(A1);
