@@ -49,9 +49,9 @@ Measured at 1080p with MetalFX Balanced (the game renders `1130x636`), Epic pres
 
 ## Install
 
-**Easiest:** download `SH2-Recomp-macOS.dmg` from the [latest release](https://github.com/passs0/SH2-macOS/releases/latest), open it and run the installer. It carries the Metal Shader Converter and DirectX Shader Compiler, asks for your GOG copy of the game, and builds the app on your Mac (about 20 minutes). Needs the Apple Command Line Tools and Python 3.12.
+**Easiest:** download `SH2-Recomp-macOS.dmg` from the [latest release](https://github.com/passs0/SH2-macOS/releases/latest), open it and run the installer. It carries the Metal Shader Converter and DirectX Shader Compiler, asks for your GOG copy of the game, and builds the app on your Mac (about 20 minutes). Needs the Apple Command Line Tools and Python 3.
 
-**From source:** requires an Apple Silicon Mac (16 GB unified memory recommended), macOS 15.0+ (macOS 26.0+ for MetalFX frame generation), your own GOG Windows copy of *SILENT HILL 2* (`1.0.10`, build `79785`), Apple Command Line Tools, Python 3.12, [Metal Shader Converter](https://developer.apple.com/metal/shader-converter/), and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) (for the DirectX Shader Compiler).
+**From source:** requires an Apple Silicon Mac (16 GB unified memory recommended), macOS 15.0+ (macOS 26.0+ for MetalFX frame generation), your own GOG Windows copy of *SILENT HILL 2* (`1.0.10`, build `79785`), Apple Command Line Tools, Python 3, [Metal Shader Converter](https://developer.apple.com/metal/shader-converter/), and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) (for the DirectX Shader Compiler).
 
 ```zsh
 git clone --recursive https://github.com/passs0/SH2-macOS.git && cd SH2-macOS
@@ -59,7 +59,7 @@ scripts/build.sh "/path/to/SILENT HILL 2"
 open "build/SILENT HILL 2.app"
 ```
 
-- `scripts/build.sh` verifies your GOG executable, translates the game and its audio/TBB DLLs (~3 min), compiles the arm64 app (~15 min on a 10-core Mac), and outputs `build/SILENT HILL 2.app` (or run `setup/macos/build_installer.sh` for a standalone `.dmg`). The translator's Python packages (`lief` 0.16.6) have no build for Python 3.15 yet, so use 3.12.
+- `scripts/build.sh` verifies your GOG executable, translates the game and its audio/TBB DLLs (~3 min), compiles the arm64 app (~15 min on a 10-core Mac), and outputs `build/SILENT HILL 2.app` (or run `setup/macos/build_installer.sh` for a standalone `.dmg`).
 - Saves live in `~/Library/Application Support/sh2-recomp`; logs are written to `~/Library/Logs/SH2-recomp.log`.
 - For the cleanest 1080p image, set **MetalFX Preset** to **Quality**. If interactables show a white dot, switch **Settings > Gameplay / HUD > Interaction Icon** to **Button Prompts**.
 - Debugging aids: `RT_RN_SHOT=<prefix>` saves the back buffer, `RT_RN_CVAR_FILE=<file>` sets console variables in a running game, `RT_RN_DUMP_PASSES=<folder>` with `RT_RN_DUMP_KEY=1` writes every render pass of one frame (hold `F9`).

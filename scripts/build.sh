@@ -58,13 +58,8 @@ for pair in "$EXE_REL:$SHA_EXE" "$TBB_REL:$SHA_TBB"; do
 done
 
 step 3 "Preparing the translator"
-PY=""
-for p in python3.14 python3.13 python3.12 python3.11 python3.10 /opt/homebrew/bin/python3.12 python3; do
-    command -v "$p" >/dev/null 2>&1 && { PY="$p"; break; }
-done
-[[ -x "$ROOT/.venv/bin/python" ]] || "$PY" -m venv "$ROOT/.venv"
-"$ROOT/.venv/bin/python" -m pip install --quiet --disable-pip-version-check "capstone==5.0.6" "lief==0.16.6" \
-    || "$ROOT/.venv/bin/python" -m pip install --quiet --disable-pip-version-check "capstone>=5.0.6" "lief>=0.16.6"
+[[ -x "$ROOT/.venv/bin/python" ]] || python3 -m venv "$ROOT/.venv"
+"$ROOT/.venv/bin/python" -m pip install --quiet --disable-pip-version-check "capstone>=5.0.6" "lief>=0.16.6"
 
 cd "$ROOT"
 ln -sf "$GAME/$EXE_REL" orig.exe
