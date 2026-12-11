@@ -376,7 +376,7 @@ extern uint64_t rn_native_ticks;
 static void hitch_note(CPU *c) {
     static uint64_t nt0; static mach_timebase_info_data_t tbi; if (!tbi.denom) mach_timebase_info(&tbi);
     double nat = (double)(rn_native_ticks - nt0) * tbi.numer / tbi.denom / 1e6; nt0 = rn_native_ticks;
-    static int started; if (!started) { started = 1; pthread_t t; pthread_create(&t, NULL, hitch_sampler, NULL); pthread_detach(t); }
+    static int started; if (!started && getenv("RT_RN_HITCH_PROFILE")) { started = 1; pthread_t t; pthread_create(&t, NULL, hitch_sampler, NULL); pthread_detach(t); }
     hitch_cpu = c;
     static double last, ms0; static uint64_t sh0, gp0, cp0, tx0, st0, n; double ms = rn_pipeline_seconds() * 1e3;
     double now = CACurrentMediaTime(), dt = last ? now - last : 0; last = now;
