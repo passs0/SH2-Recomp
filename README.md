@@ -49,9 +49,9 @@ Measured at 1080p with MetalFX Balanced (the game renders `1130x636`), Epic pres
 
 ## Install
 
-**Easiest:** download `SH2-Recomp-macOS.dmg` from the [latest release](https://github.com/passs0/SH2-macOS/releases/latest), open it and run the installer. It carries the Metal Shader Converter and DirectX Shader Compiler, asks for your GOG copy of the game, and builds the app on your Mac (about 20 minutes). Needs the Apple Command Line Tools and Python 3.
+**Easiest:** download `SH2-Recomp-macOS.dmg` from the [latest release](https://github.com/passs0/SH2-macOS/releases/latest), open it and run the installer. It carries the Metal Shader Converter and DirectX Shader Compiler, asks for your extracted GOG Windows installer of *SILENT HILL 2*, and builds the app on your Mac (about 20 minutes). Needs the Apple Command Line Tools and Python 3.
 
-**From source:** requires an Apple Silicon Mac (16 GB unified memory recommended), macOS 15.0+ (macOS 26.0+ for MetalFX frame generation), your own GOG Windows copy of *SILENT HILL 2* (`1.0.10`, build `79785`), Apple Command Line Tools, Python 3, [Metal Shader Converter](https://developer.apple.com/metal/shader-converter/), and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) (for the DirectX Shader Compiler).
+**From source:** requires an Apple Silicon Mac (16 GB unified memory recommended), macOS 15.0+ (macOS 26.0+ for MetalFX frame generation), your own extracted GOG Windows installer of *SILENT HILL 2* (`1.0.10`, build `79785`), Apple Command Line Tools, Python 3, [Metal Shader Converter](https://developer.apple.com/metal/shader-converter/), and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) (for the DirectX Shader Compiler).
 
 ```zsh
 git clone --recursive https://github.com/passs0/SH2-macOS.git && cd SH2-macOS
