@@ -13,32 +13,38 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" /></a>
 </p>
 
+<p align="center">
+  <img src="docs/screenshot.jpg" width="680" alt="SILENT HILL 2 running natively on Apple Silicon" />
+</p>
+
 ---
 
 ## What it does
 
 - **GOG `1.0.10` ready:** Remapped for the GOG Windows build (`79785`) with Steam checks removed, launching straight into an offline account without a sign-in prompt.
-- **Native arm64 & Metal:** Unreal Engine 5.1 and game code run natively on Apple Silicon with authentic lighting, shadows, **true HDR10/EDR** (Rec. 2020 PQ output without the washed-out colors typical of Wine HDR), and a compact `11.5 MB` game image.
-- **MetalFX upscaling & frame generation:** Hooks FSR 3.1 to drive Apple MetalFX temporal scaling (with highlight clamping and mip-bias tuning) plus MetalFX frame interpolation on macOS 26+.
-- **Sharded pipeline cache:** Compiles and caches Metal pipelines in lock-free shards under `~/Library/Caches/sh2-recomp` to cut repeat-launch hitches.
-- **Controller & audio fixes:** Maps DualSense and DualShock touchpad clicks to the inventory and fixes a macOS WASAPI audio startup crash.
-- **Built-in cheats & tuning:** Use the **Cheats** menu bar item or press `F5` (God Mode), `F6` (Unlimited Ammo), or `F7` (Low Mesh Detail).
+- **Native arm64 and Metal:** Unreal Engine 5.1 and the game code run natively on Apple Silicon with the game's own lighting, shadows and **true HDR10/EDR** (Rec. 2020 PQ output, without the washed-out colors typical of Wine HDR).
+- **MetalFX upscaling and frame generation:** Apple's temporal scaler stands in for DLSS, and MetalFX frame interpolation doubles the output frame rate on macOS 26+.
+- **No white outlines on dark edges:** The game's sharpening filter takes pixels next to pure black below zero, and Metal turned the resulting NaN into white where D3D stores black. Pixel shaders are now guarded against it.
+- **Caches that stay small:** Converted shaders and Metal pipelines are cached under `~/Library/Caches/sh2-recomp`, by version; the caches of older versions are removed at start-up.
+- **Controller and audio fixes:** DualSense and DualShock touchpad clicks open the inventory, and a macOS audio start-up crash is fixed.
+- **Built-in cheats:** Use the **Cheats** menu bar item or press `F5` (God Mode), `F6` (Unlimited Ammo), or `F7` (Low Mesh Detail).
 
 ## Performance (M2 Pro)
 
-Measured on an **M2 Pro** (Epic preset, MetalFX Balanced, Frame Interpolation on):
+Measured at 1080p with MetalFX Balanced (the game renders `1130x636`), Epic preset, in an apartment room:
 
-| Target | Input Res | Native Render | Interpolated | GPU Time | Memory |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **720p** (`1280×720`) | `753×424` | ~36 FPS | ~71 FPS | ~10.9 ms | ~3.7 GB Metal / ~5.6 GB App |
-| **1080p** (`1920×1080`) | `1130×636` | ~29–32 FPS | ~58–63 FPS | ~14.1–14.6 ms | ~5.0 GB Metal / ~8.7 GB App |
+| Mode | Render rate | Output | GPU time per rendered frame |
+| :--- | :--- | :--- | :--- |
+| Frame generation off | ~37 FPS | ~37 FPS | ~27 ms |
+| Frame generation on | ~29 FPS | ~57 FPS | ~35 ms |
 
-- **Playable with Frame Generation, heavy natively:** Native rendering sits around **29–36 FPS** due to UE5.1's heavy Nanite/Lumen/VSM workload and single-threaded RHI command encoding; MetalFX Frame Interpolation brings output to **~60 FPS** at 1080p.
-- **Shader/pipeline hitches:** New areas still compile DXIL → Metal shaders on first encounter (~1.2 GB cached across 9 shards after a session), so first-time traversal can hitch briefly before smoothing out on repeat runs.
+- **The GPU is the limit, not the port's CPU side.** The render thread needs about 19 ms of CPU per frame against 35 ms of GPU, and a profile-guided build of the translated code changed nothing measurable (19.2 to 18.8 ms).
+- **Where the GPU time goes:** Lumen's screen probes, the volumetric fog pass (about 5 ms), and a full-resolution compute pass (about 3.4 ms). These are the game's own passes; an M2 Pro has a fraction of the power of the desktop GPUs it was tuned for.
+- **First run:** every shader is converted when the game first asks for it (about 11,000 of them, a few minutes of stutter in the first levels); after that the cache is warm.
 
 ## Install
 
-Requires an Apple Silicon Mac (16 GB unified memory recommended), macOS 15.0+ (macOS 26.0+ for MetalFX frame generation), your own GOG Windows copy of *SILENT HILL 2* (`1.0.10`, build `79785`), Apple Command Line Tools, Python 3, [Metal Shader Converter](https://developer.apple.com/metal/shader-converter/), and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home).
+Requires an Apple Silicon Mac (16 GB unified memory recommended), macOS 15.0+ (macOS 26.0+ for MetalFX frame generation), your own GOG Windows copy of *SILENT HILL 2* (`1.0.10`, build `79785`), Apple Command Line Tools, Python 3.12, [Metal Shader Converter](https://developer.apple.com/metal/shader-converter/), and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) (for the DirectX Shader Compiler).
 
 ```zsh
 git clone --recursive https://github.com/passs0/SH2-macOS.git && cd SH2-macOS
@@ -46,17 +52,20 @@ scripts/build.sh "/path/to/SILENT HILL 2"
 open "build/SILENT HILL 2.app"
 ```
 
-- `scripts/build.sh` verifies your GOG executable, translates the game and its audio/TBB DLLs (~3 min), compiles the arm64 app (~15 min on a 10-core Mac), and outputs `build/SILENT HILL 2.app` (or run `setup/macos/build_installer.sh` for a standalone `.dmg`).
+- `scripts/build.sh` verifies your GOG executable, translates the game and its audio/TBB DLLs (~3 min), compiles the arm64 app (~15 min on a 10-core Mac), and outputs `build/SILENT HILL 2.app` (or run `setup/macos/build_installer.sh` for a standalone `.dmg`). The translator's Python packages (`lief` 0.16.6) have no build for Python 3.15 yet, so use 3.12.
 - Saves live in `~/Library/Application Support/sh2-recomp`; logs are written to `~/Library/Logs/SH2-recomp.log`.
-- For the cleanest 1080p image, set **MetalFX Preset** to **Quality** and **Image Sharpening** to **Off** or **Low**. If interactables show a white dot, switch **Settings > Gameplay / HUD > Interaction Icon** to **Button Prompts**.
+- For the cleanest 1080p image, set **MetalFX Preset** to **Quality**. If interactables show a white dot, switch **Settings > Gameplay / HUD > Interaction Icon** to **Button Prompts**.
+- Debugging aids: `RT_RN_SHOT=<prefix>` saves the back buffer, `RT_RN_CVAR_FILE=<file>` sets console variables in a running game, `RT_RN_DUMP_PASSES=<folder>` with `RT_RN_DUMP_KEY=1` writes every render pass of one frame (hold `F9`).
 
 *No game assets or binaries are included. Generated C files and converted Metal shaders are derived from your own copy of SILENT HILL 2 and must not be redistributed.*
 
 ## Credits
 
 - Upstream [NightSightProductions/SH2-Recomp](https://github.com/NightSightProductions/SH2-Recomp) and [Recomp-Framework](https://github.com/NightSightProductions/Recomp-Framework).
-- Built with [Google Antigravity](https://antigravity.google) — GOG adaptation, MetalFX temporal upscaling & sharded pipeline caching, offline-account default, controller/audio fixes, and built-in cheats on top of upstream SH2-Recomp, steered and playtested by hand.
+- Built with [Google Antigravity](https://antigravity.google) — GOG adaptation, MetalFX temporal upscaling, the dark-edge shader fix, versioned caches, controller/audio fixes, and built-in cheats on top of upstream SH2-Recomp, steered and playtested by hand.
 
 ## License
 
 [MIT](LICENSE)
+</Content>
+</invoke>
