@@ -50,15 +50,16 @@ void rn_draw_stats(uint64_t s[8]) { s[0] = ndraws; s[1] = nskipped; s[2] = npass
 
 static id<MTLDevice> dev(void) { return (__bridge id<MTLDevice>)rn_gpu.mtl; }
 static _Atomic uint64_t cb_seq, cb_done, cb_committed;
-static __weak id<MTLCommandBuffer> cb_ring[8];       // the last command buffers, by number (weak: Metal keeps one until it has run)
+static __weak id<MTLCommandBuffer> cb_ring[64];       // the last command buffers, by number (weak: Metal keeps one until it has run)
 // The guard against hanging the GPU. A command buffer the GPU does not finish in RT_RN_GPU_TIMEOUT seconds (5) holds
 // up everything else that draws, the window server included, and macOS ends the login session when that lasts: the
 // process stops instead, and says what the command buffer held (the compute shaders and passes encoded in it).
 #include <pthread.h>
 #include <unistd.h>
-static char cb_trace[8][16384]; static _Atomic uint32_t cb_trace_n[8];
+static char cb_trace[64][4096]; static _Atomic uint32_t cb_trace_n[64]; static uint32_t cb_ops;
 static void trace(const char *what) {
-    unsigned i = cb_seq & 7; uint32_t n = cb_trace_n[i]; size_t l = strlen(what);
+    cb_ops++;
+    unsigned i = cb_seq & 63; uint32_t n = cb_trace_n[i]; size_t l = strlen(what);
     if (n + l + 2 >= sizeof cb_trace[0]) return;
     memcpy(cb_trace[i] + n, what, l); cb_trace[i][n + l] = ' '; cb_trace[i][n + l + 1] = 0; cb_trace_n[i] = n + (uint32_t)l + 1;
 }
@@ -72,7 +73,7 @@ static void *gpu_guard(void *arg) {
         if (sent <= done || done != seen || !since) { seen = done; since = now; continue; }
         if (limit <= 0 || now - since < limit) continue;
         RN_LOG("the GPU has not finished command buffer %llu in %.0f s (%llu sent): stopping, not to hang the display. It held: %s\n",
-               (unsigned long long)done + 1, now - since, (unsigned long long)sent, cb_trace[(done + 1) & 7]);
+               (unsigned long long)done + 1, now - since, (unsigned long long)sent, cb_trace[(done + 1) & 63]);
         _exit(86);
     }
     return NULL;
@@ -99,8 +100,8 @@ id<MTLCommandBuffer> rn_cmd(void) {
     }
     if (!X.cb) {
         X.cb = [X.queue commandBuffer]; X.chunks = [NSMutableArray new]; X.chunk = nil;
-        uint64_t seq = ++cb_seq; cb_ring[seq & 7] = X.cb; enc_thread = pthread_self(); enc_known = 1; cb_open = 1;
-        cb_trace_n[seq & 7] = 0; cb_trace[seq & 7][0] = 0;
+        uint64_t seq = ++cb_seq; cb_ring[seq & 63] = X.cb; enc_thread = pthread_self(); enc_known = 1; cb_open = 1;
+        cb_trace_n[seq & 63] = 0; cb_trace[seq & 63][0] = 0; cb_ops = 0;
         [X.cb addCompletedHandler:^(id<MTLCommandBuffer> b) { if (cb_done < seq) cb_done = seq; }];   // they complete in order
     }
     else if (!pthread_equal(enc_thread, pthread_self())) {      // two threads on one command buffer?
@@ -170,7 +171,8 @@ int rn_cmd_wait(uint64_t seq) {     // 0: given up (from another thread than the
         if (seq > cb_committed) { static _Atomic int n; if (n++ < 8) RN_LOG("a wait for command buffer %llu from another thread than the RHI thread: not sent after half a second\n", (unsigned long long)seq); return 0; }
     }
     else if (seq > cb_committed || getenv("RT_RN_WAIT_ALL") || getenv("RT_RN_WAIT_FRAME")) { rn_gpu_wait(); return 1; }      // (_FRAME: the split stays, the wait is for all)      // still being encoded: send it and wait
-    id<MTLCommandBuffer> b = cb_ring[seq & 7];
+    if (cb_seq - seq >= 64) { if (cb_done < seq) rn_gpu_wait(); return 1; }
+    id<MTLCommandBuffer> b = cb_ring[seq & 63];
     if (!b) { if (cb_done < seq) rn_gpu_wait(); return 1; }
     double w = secs(); [b waitUntilCompleted]; t_wait_us += (uint64_t)((secs() - w) * 1e6); t_waits++;
     if (cb_done < seq) cb_done = seq;        // (its handler may run a moment later; they complete in order)
@@ -312,7 +314,7 @@ static void prof_cut_name(const char *name);
 static void prof_flush(void) { if (prof == 1 && prof_pending[0]) { char n[96]; memcpy(n, prof_pending, 96); prof_pending[0] = 0; prof_cut_name(n); } }
 static void prof_cut(const char *kind) {
     if (prof == 2 && X.cb) { rn_cmd_commit(nil, 0); return; }      // RT_RN_SPLIT=1: a command buffer each, for the guard to name
-    if (prof <= 0 || !X.cb) return;
+    if (prof <= 0) { if (X.cb && !pass_open && cb_ops >= 96) rn_cmd_commit(nil, 0); return; }
     prof_flush();
     char name[96]; prof_name(name, kind);
     prof_cut_name(name);
@@ -1531,6 +1533,38 @@ static id<MTLTexture> mfx_sanitize_color(id<MTLTexture> t, NSUInteger w, NSUInte
     [ce endEncoding];
     return clean;
 }
+// Clamp MetalFX's signed RGBA16Float output to [0, HALF_MAX] (replacing NaN/Inf with 0) so temporal ringing next to
+// pure black never feeds negative values or NaNs into downstream post-process passes or the tonemapper.
+static int mfx_sanitize_output(id<MTLTexture> src, id<MTLTexture> dst, NSUInteger w, NSUInteger h) {
+    if (!(dst.usage & MTLTextureUsageShaderWrite)) return 0;
+    static id<MTLComputePipelineState> pipe;
+    static int tried;
+    if (!tried) {
+        tried = 1;
+        NSString *code = @"#include <metal_stdlib>\nusing namespace metal;\n"
+            "kernel void mfx_clean_out(texture2d<float, access::read> src [[texture(0)]],\n"
+            "                          texture2d<float, access::write> dst [[texture(1)]],\n"
+            "                          uint2 p [[thread_position_in_grid]]) {\n"
+            "    if (p.x >= src.get_width() || p.y >= src.get_height()) return;\n"
+            "    float4 c = src.read(p);\n"
+            "    c.rgb = select(float3(0.0), clamp(c.rgb, 0.0, 65504.0), isfinite(c.rgb));\n"
+            "    c.a = isfinite(c.a) ? clamp(c.a, 0.0, 1.0) : 1.0;\n"
+            "    dst.write(c, p);\n"
+            "}\n";
+        NSError *e = nil;
+        id<MTLLibrary> lib = [dev() newLibraryWithSource:code options:nil error:&e];
+        if (lib) pipe = [dev() newComputePipelineStateWithFunction:[lib newFunctionWithName:@"mfx_clean_out"] error:&e];
+        if (!pipe) RN_LOG("MetalFX: output sanitize kernel failed: %s\n", e.localizedDescription.UTF8String);
+    }
+    if (!pipe) return 0;
+    id<MTLComputeCommandEncoder> ce = [rn_cmd() computeCommandEncoder];
+    [ce setComputePipelineState:pipe];
+    [ce setTexture:src atIndex:0];
+    [ce setTexture:dst atIndex:1];
+    [ce dispatchThreadgroups:MTLSizeMake((w + 15) / 16, (h + 15) / 16, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+    [ce endEncoding];
+    return 1;
+}
 static void mfx_fail(const char *why) { static const char *last; if (why != last) RN_LOG("MetalFX: no upscale: %s\n", why); last = why; }
 static int mfx_upscale(RnShader *sh) {
     if (!mfx_depth || !mfx_motion) { mfx_fail("no dilated depth and motion vectors this frame"); return 0; }
@@ -1608,8 +1642,9 @@ static int mfx_upscale(RnShader *sh) {
         if (!bindings_logged++) for (int i = 0; i < dump_ncs; i++) RN_LOG("  accumulate binding %c%u: %lux%lu fmt %lu\n", dump_cs[i].write ? 'u' : 't', dump_cs[i].slot, (unsigned long)dump_cs[i].t.width, (unsigned long)dump_cs[i].t.height, (unsigned long)dump_cs[i].t.pixelFormat);
         if (!mfx) { mfx_key[0] = 0; mfx_fail("the scaler was refused"); return 0; }
     }
+    int need_sanitize_out = mfx_is_hdr_color_fmt(out.pixelFormat) && (out.usage & MTLTextureUsageShaderWrite);
     id<MTLTexture> target = out;
-    if ((out.usage & mfx.outputTextureUsage) != mfx.outputTextureUsage || out.width != ow || out.height != oh) {     // the engine's texture is not one MetalFX can write, or is larger: through one of ours
+    if (need_sanitize_out || (out.usage & mfx.outputTextureUsage) != mfx.outputTextureUsage || out.width != ow || out.height != oh) {     // intermediate target so MetalFX output can be sanitized (or when out is incompatible/larger)
         if (!mfx_tmp) { MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:out.pixelFormat width:ow height:oh mipmapped:NO];
             td.usage = mfx.outputTextureUsage | MTLTextureUsageShaderRead; td.storageMode = MTLStorageModePrivate; mfx_tmp = [dev() newTextureWithDescriptor:td]; }
         target = mfx_tmp;
@@ -1633,11 +1668,20 @@ static int mfx_upscale(RnShader *sh) {
     mfx.motionVectorScaleX = ms[0] * w; mfx.motionVectorScaleY = ms[1] * h;
     mfx.depthReversed = YES; mfx.reset = mfx_reset != 0; mfx_reset = 0;
     [mfx encodeToCommandBuffer:rn_cmd()];
-    if (target != out) { id<MTLBlitCommandEncoder> blit = [rn_cmd() blitCommandEncoder]; [blit copyFromTexture:target sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ow, oh, 1) toTexture:out destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)]; [blit endEncoding]; }
+    id<MTLTexture> clean_src = target;
+    if (target != out) {
+        if (need_sanitize_out && mfx_sanitize_output(target, out, ow, oh)) {
+            clean_src = out;
+        } else {
+            id<MTLBlitCommandEncoder> blit = [rn_cmd() blitCommandEncoder];
+            [blit copyFromTexture:target sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ow, oh, 1) toTexture:out destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+            [blit endEncoding];
+        }
+    }
     // Also mirror to u0 (rw_internal_upscaled_color) when compatible, in case a later pass (e.g. RCAS) reads it
     if (u0 && u0 != out && u0.pixelFormat == out.pixelFormat && u0.width >= ow && u0.height >= oh) {
         id<MTLBlitCommandEncoder> blit = [rn_cmd() blitCommandEncoder];
-        [blit copyFromTexture:target sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ow, oh, 1) toTexture:u0 destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [blit copyFromTexture:clean_src sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ow, oh, 1) toTexture:u0 destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
         [blit endEncoding];
     }
     mfx_frame_depth = dp; mfx_frame_motion = mv; mfx_jitter[0] = js[0] * jx; mfx_jitter[1] = js[1] * jy; mfx_stamp++;
@@ -1767,6 +1811,7 @@ static void ctx_DispatchComputeShader(CPU *c) {
     }
     if (hud_split()) end_pass();      // an encoder for each, for the HUD's times by label
     if (prof > 0) { char nm[64]; snprintf(nm, sizeof nm, "dispatch %.12s %ux%ux%u", cs->name, x * sh->tg[0], y * sh->tg[1], z * sh->tg[2]); prof_cut(nm); }
+    else if (X.cb && !pass_open && cb_ops >= 96) rn_cmd_commit(nil, 0);
 }
 // void RHIDispatchIndirectComputeShader(FRHIBuffer *ArgumentBuffer, uint32 ArgumentOffset)
 static void ctx_DispatchIndirectComputeShader(CPU *c) {
@@ -1787,6 +1832,7 @@ static void ctx_DispatchIndirectComputeShader(CPU *c) {
     dump_compute(sh);
     if (hud_split()) end_pass();
     if (prof > 0) { char nm[64]; snprintf(nm, sizeof nm, "dispatch (indirect) %.12s", cs->name); prof_cut(nm); }
+    else if (X.cb && !pass_open && cb_ops >= 96) rn_cmd_commit(nil, 0);
 }
 
 // ---- clears and copies ----

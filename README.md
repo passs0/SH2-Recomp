@@ -74,5 +74,3 @@ open "/Applications/SILENT HILL 2.app"
 ## License
 
 [MIT](LICENSE)
-</Content>
-</invoke>

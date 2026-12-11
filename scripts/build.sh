@@ -64,7 +64,10 @@ step 3 "Preparing the translator"
 cd "$ROOT"
 ln -sf "$GAME/$EXE_REL" orig.exe
 ln -sf "$GAME/$TBB_REL" orig_tbb.dll
-for f in "$GAME"/SHProto/Plugins/Wwise/ThirdParty/x64_vc170/Release/bin/*.dll; do ln -sf "$f" "orig_wwise_$(basename "$f")"; done
+for w in AkCompressor AkConvolutionReverb AkDelay AkFlanger AkGuitarDistortion AkHarmonizer AkMatrixReverb AkMotion AkParametricEQ AkPeakLimiter AkPitchShifter AkReflect AkRoomVerb AkSilenceGenerator AkSineTone AkStereoDelay AkTremolo MasteringSuite; do
+    f="$GAME/SHProto/Plugins/Wwise/ThirdParty/x64_vc170/Release/bin/$w.dll"
+    [[ -f "$f" ]] && ln -sf "$f" "orig_wwise_$w.dll"
+done
 
 step 4 "Translating the game's code to C (about 3 minutes, 2.4 GB)"
 make -s gen

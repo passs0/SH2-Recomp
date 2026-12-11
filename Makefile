@@ -38,7 +38,7 @@ MACOS_MIN = 15.0
 # The translated game is 94 MB of x86 code: debug info for it alone would take tens of GB of objects. The generated
 # code is built without -g (GEN_DEBUG=-g1 or -g brings it back for a debugging session).
 GEN_DEBUG ?=
-GEN_CFLAGS = -O3 $(GEN_DEBUG) $(ARCH) -mmacosx-version-min=$(MACOS_MIN) $(GEN_WARN) -I$(FW)/runtime
+GEN_CFLAGS = -O2 $(GEN_DEBUG) $(ARCH) -mmacosx-version-min=$(MACOS_MIN) $(GEN_WARN) -I$(FW)/runtime
 include $(FW)/recomp.mk
 CFLAGS := $(filter-out -O1 -g,$(CFLAGS)) -O3
 LDFLAGS += -mmacosx-version-min=$(MACOS_MIN) -Wl,-dead_strip -Wl,-S,-x   # (-S -x: no debug info, no local symbols: 12 MB less)
@@ -76,7 +76,7 @@ $(BUILD)/render/%.m.o: src/render/%.m $(RENDER_HDR)
 $(BUILD)/render/%.mm.o: src/render/%.mm $(RENDER_HDR)
 	@mkdir -p $(dir $@)
 	@[ -f $(DXC)/include/dxc/dxcapi.h ] || { echo "error: the DirectX Shader Compiler's header was not found in $(DXC)/include/dxc (it comes with the Vulkan SDK, or set DXC=<its prefix>)" >&2; exit 1; }
-	$(CXX) -std=c++17 -O3 -arch arm64 -mmacosx-version-min=$(MACOS_MIN) -I$(DXC)/include -I$(MSC)/include -DRN_DXC_LIB='"$(abspath $(DXC))/lib/libdxcompiler.dylib"' -Wno-everything -c $< -o $@
+	$(CXX) -std=c++17 -O3 -arch arm64 -mmacosx-version-min=$(MACOS_MIN) -I$(DXC)/include $(if $(wildcard $(DXC)/include/dxc/wsl/stubs),-I$(DXC)/include/dxc/wsl/stubs) -I$(MSC)/include -DRN_DXC_LIB='"$(abspath $(DXC))/lib/libdxcompiler.dylib"' -Wno-everything -c $< -o $@
 $(BUILD)/render/%.c.o: src/render/%.c $(RENDER_HDR)
 	@mkdir -p $(dir $@)
 	$(CC) $(RENDER_CFLAGS) -c $< -o $@

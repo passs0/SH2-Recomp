@@ -16,8 +16,9 @@
 #include "game.h"
 
 #define REFL_MAGIC 0x334c4652u   // "RFL3"
-#define RN_IR_NAN_SAFE (1u << 9)      // IRCompatibilityFlagDisableNanInfOptimization
-#define RN_IR_FLAGS_DEFAULT RN_IR_NAN_SAFE
+#define RN_IR_NAN_SAFE        (1u << 9)      // IRCompatibilityFlagDisableNanInfOptimization
+#define RN_IR_SAMPLE_NAN_ZERO (1u << 5)      // IRCompatibilityFlagSampleNanToZero
+#define RN_IR_FLAGS_DEFAULT   (RN_IR_NAN_SAFE | RN_IR_SAMPLE_NAN_ZERO)
 unsigned rn_ir_flags(void);
 #define ir_flags rn_ir_flags
 const char *rn_cache_tag(void);
@@ -47,8 +48,8 @@ static void init(void) {
 // NaN or infinity ever occurs; D3D shaders do not: a sharpening filter dividing by the contrast of a pixel next to pure
 // black (0/0) gave bright outlines on every dark edge. IRCompatibilityFlagDisableNanInfOptimization (1 << 9) keeps the
 // semantics. RT_RN_IR_FLAGS=<n> sets others (0: the converter's defaults).
-// SHADER_FIX: bumped with each change to what the converted shaders contain (rn_dxil_fix.mm's guards: 2 = log() clamp)
-#define RN_SHADER_FIX 2
+// SHADER_FIX: bumped with each change to what the converted shaders contain (rn_dxil_fix.mm's guards: 3 = auto-declare FMax, log/sqrt/rsqrt f32/f16 + CS + SampleNanToZero)
+#define RN_SHADER_FIX 3
 const char *rn_cache_tag(void) {
     static char tag[32];
     if (!tag[0]) { if (rn_ir_flags()) snprintf(tag, sizeof tag, "f%xg%d", rn_ir_flags(), RN_SHADER_FIX); else snprintf(tag, sizeof tag, "plain"); }
@@ -89,9 +90,10 @@ static void write_file(const char *path, const void *b, size_t n) {   // whole o
 // A pixel shader is converted so that its second output can be a blend source (dual-source blending): which it is
 // is a function constant, given when a pipeline takes the function (rn_pipeline.m). The converter's default is "never".
 extern void *rn_dxil_nan_guard(const void *dxil, size_t size, size_t *out_size);
-static void *convert(const uint8_t *dxil, size_t size, const char *name, RnShader *sh, size_t *lib_size, int pixel) {
-    // a pixel shader's outputs are guarded against NaN (see rn_dxil_fix.mm); the unguarded code if that cannot be done
-    size_t gsize = 0; void *guarded = pixel && (rn_ir_flags() & RN_IR_NAN_SAFE) ? rn_dxil_nan_guard(dxil, size, &gsize) : NULL;
+static void *convert(const uint8_t *dxil, size_t size, const char *name, RnShader *sh, size_t *lib_size, int pixel, int guard) {
+    // pixel shaders (log/sqrt/rsqrt + storeOutput) and compute shaders (log/sqrt/rsqrt) are guarded against NaN
+    // (see rn_dxil_fix.mm); the unguarded code if nothing needed guarding or if DXC is unavailable
+    size_t gsize = 0; void *guarded = guard && (rn_ir_flags() & RN_IR_NAN_SAFE) ? rn_dxil_nan_guard(dxil, size, &gsize) : NULL;
     IRObject *in = guarded ? IRObjectCreateFromDXIL(guarded, gsize, IRBytecodeOwnershipNone) : IRObjectCreateFromDXIL(dxil, size, IRBytecodeOwnershipNone);
     IRError *err = NULL;
     if (pixel) IRCompilerSetDualSourceBlendingConfiguration(compiler(), IRDualSourceBlendingConfigurationDecideAtRuntime);   // (reset by each compilation)
@@ -175,11 +177,11 @@ static void create(CPU *c, int slot, const char *stage) {
             uint32_t o = 0;
             while (o + 32 <= n && memcmp(code + o, "DXBC", 4)) o++;
             uint32_t size = o + 32 <= n ? rd32(G(code + o + 24)) : 0;
-            if (size && o + size <= n) lib = convert(code + o, size, name, sh, &lib_size, slot == 12);
+            if (size && o + size <= n) lib = convert(code + o, size, name, sh, &lib_size, slot == 12, slot == 12 || slot == 18);
             if (!lib && size && o + size <= n && slot != 12) {      // a wave size other than 32, asked for but not used: without the attribute
                 extern void *rn_dxil_without_wave_size(const void *dxil, size_t size, size_t *out_size);
                 size_t fn = 0; void *fixed = rn_dxil_without_wave_size(code + o, size, &fn);
-                if (fixed) { lib = convert(fixed, fn, name, sh, &lib_size, 0); free(fixed); if (lib) nwave_fixed++; }
+                if (fixed) { lib = convert(fixed, fn, name, sh, &lib_size, 0, slot == 18); free(fixed); if (lib) nwave_fixed++; }
             }
             if (lib) { nconverted++; write_file(lp, lib, lib_size); write_file(rp, sh, sizeof *sh); }
             else {
