@@ -1045,6 +1045,8 @@ static void bind_stage(RnShader *sh, RnSrt *srt, Stage *s, int kind) {
 }
 // everything a draw needs on the encoder; 0 if this draw cannot be made yet
 static int prepare(void) {
+    if (dump_state == 2) { RnPipeline *q = X.pso ? X.pso->data : NULL; RnRes *qp = q && q->ps ? rn_res_find(q->ps) : NULL; static char last[48]; char now[96]; snprintf(now, sizeof now, "%s|%s", pass_name, qp ? qp->name : "none");
+        if (strncmp(last, now, 47)) { RN_LOG("  draw in %s: pixel shader %.40s\n", pass_name, qp ? qp->name : "none"); snprintf(last, 48, "%s", now); } }
     { static const char *only; static int init; if (!init) { only = getenv("RT_RN_INPUTS_PS"); init = 1; }
       if (only) { RnPipeline *q = X.pso ? X.pso->data : NULL; RnRes *qp = q && q->ps ? rn_res_find(q->ps) : NULL; dump_in_ok = qp && !strncmp(qp->name, only, strlen(only)); } }
     if (watch && !strncmp(pass_name, watch, strlen(watch))) {

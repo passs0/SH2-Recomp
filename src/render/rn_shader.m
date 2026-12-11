@@ -5,6 +5,8 @@
 // The engine-side object is still the Null RHI's; the Metal library and where each of the shader's D3D registers
 // sits in its argument buffer are attached to it.
 #import <Metal/Metal.h>
+#include <dirent.h>
+#include <removefile.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -14,6 +16,11 @@
 #include "game.h"
 
 #define REFL_MAGIC 0x334c4652u   // "RFL3"
+#define RN_IR_NAN_SAFE (1u << 9)      // IRCompatibilityFlagDisableNanInfOptimization
+#define RN_IR_FLAGS_DEFAULT RN_IR_NAN_SAFE
+unsigned rn_ir_flags(void);
+#define ir_flags rn_ir_flags
+const char *rn_cache_tag(void);
 static char cache_dir[1024];
 static _Atomic uint64_t nconverted, ncached, nfailed, nskipped;
 static _Atomic uint64_t nwave_fixed;      // converted after their WaveSize attribute was taken off (rn_dxil_fix.mm)
@@ -24,15 +31,40 @@ static void init(void) {
     const char *home = getenv("HOME") ? getenv("HOME") : "/tmp";
     char p[1024];
     snprintf(p, sizeof p, "%s/Library/Caches/%s", home, rt_game.data_name); mkdir(p, 0755);
-    snprintf(cache_dir, sizeof cache_dir, "%s/shaders", p); mkdir(cache_dir, 0755);
+    // converted libraries (and the pipelines built from them) are only as good as the flags and the shader fixes they
+    // were made with: each version has caches of its own, and the caches of every other version are removed
+    char want_s[64], want_p[64]; snprintf(want_s, sizeof want_s, "shaders-%s", rn_cache_tag()); snprintf(want_p, sizeof want_p, "pipelines-%s", rn_cache_tag());
+    DIR *d = opendir(p);
+    if (d) { struct dirent *e; while ((e = readdir(d))) {
+        int stale = (!strncmp(e->d_name, "shaders", 7) && strcmp(e->d_name, want_s)) || (!strncmp(e->d_name, "pipelines", 9) && strcmp(e->d_name, want_p));
+        if (stale) { char q[1200]; snprintf(q, sizeof q, "%s/%s", p, e->d_name); removefile(q, NULL, REMOVEFILE_RECURSIVE); RN_LOG("removed the cache of an older version: %s\n", e->d_name); } }
+        closedir(d); }
+    snprintf(cache_dir, sizeof cache_dir, "%s/%s", p, want_s);
+    mkdir(cache_dir, 0755);
     pthread_key_create(&compiler_key, compiler_free);
+}
+// Metal Shader Converter's compatibility flags. The default has the converter (and Metal's compiler) assume that no
+// NaN or infinity ever occurs; D3D shaders do not: a sharpening filter dividing by the contrast of a pixel next to pure
+// black (0/0) gave bright outlines on every dark edge. IRCompatibilityFlagDisableNanInfOptimization (1 << 9) keeps the
+// semantics. RT_RN_IR_FLAGS=<n> sets others (0: the converter's defaults).
+// SHADER_FIX: bumped with each change to what the converted shaders contain (rn_dxil_fix.mm's guards: 2 = log() clamp)
+#define RN_SHADER_FIX 2
+const char *rn_cache_tag(void) {
+    static char tag[32];
+    if (!tag[0]) { if (rn_ir_flags()) snprintf(tag, sizeof tag, "f%xg%d", rn_ir_flags(), RN_SHADER_FIX); else snprintf(tag, sizeof tag, "plain"); }
+    return tag;
+}
+unsigned rn_ir_flags(void) {
+    static unsigned f; static int init;
+    if (!init) { init = 1; const char *e = getenv("RT_RN_IR_FLAGS"); f = e ? (unsigned)strtoul(e, NULL, 0) : RN_IR_FLAGS_DEFAULT; }
+    return f;
 }
 static IRCompiler *compiler(void) {   // one per thread: the engine creates shaders from several
     IRCompiler *comp = pthread_getspecific(compiler_key);
     if (!comp) {
         comp = IRCompilerCreate();
         IRCompilerSetMinimumGPUFamily(comp, IRGPUFamilyMetal3);
-        if (getenv("RT_RN_IR_FLAGS")) IRCompilerSetCompatibilityFlags(comp, (IRCompatibilityFlags)strtoul(getenv("RT_RN_IR_FLAGS"), NULL, 0));
+        if (ir_flags()) IRCompilerSetCompatibilityFlags(comp, (IRCompatibilityFlags)ir_flags());
         pthread_setspecific(compiler_key, comp);
     }
     return comp;
@@ -56,8 +88,11 @@ static void write_file(const char *path, const void *b, size_t n) {   // whole o
 // DXIL -> Metal library and reflection. Returns the library's bytes (malloc), or NULL.
 // A pixel shader is converted so that its second output can be a blend source (dual-source blending): which it is
 // is a function constant, given when a pipeline takes the function (rn_pipeline.m). The converter's default is "never".
+extern void *rn_dxil_nan_guard(const void *dxil, size_t size, size_t *out_size);
 static void *convert(const uint8_t *dxil, size_t size, const char *name, RnShader *sh, size_t *lib_size, int pixel) {
-    IRObject *in = IRObjectCreateFromDXIL(dxil, size, IRBytecodeOwnershipNone);
+    // a pixel shader's outputs are guarded against NaN (see rn_dxil_fix.mm); the unguarded code if that cannot be done
+    size_t gsize = 0; void *guarded = pixel && (rn_ir_flags() & RN_IR_NAN_SAFE) ? rn_dxil_nan_guard(dxil, size, &gsize) : NULL;
+    IRObject *in = guarded ? IRObjectCreateFromDXIL(guarded, gsize, IRBytecodeOwnershipNone) : IRObjectCreateFromDXIL(dxil, size, IRBytecodeOwnershipNone);
     IRError *err = NULL;
     if (pixel) IRCompilerSetDualSourceBlendingConfiguration(compiler(), IRDualSourceBlendingConfigurationDecideAtRuntime);   // (reset by each compilation)
     IRObject *out = IRCompilerAllocCompileAndLink(compiler(), NULL, in, &err);
@@ -111,7 +146,7 @@ static void *convert(const uint8_t *dxil, size_t size, const char *name, RnShade
         IRMetalLibBinaryDestroy(lib);
         IRObjectDestroy(out);
     }
-    IRObjectDestroy(in);
+    IRObjectDestroy(in); free(guarded);
     return bytes;
 }
 

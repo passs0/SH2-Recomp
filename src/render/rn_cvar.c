@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #define GA_CONSOLE_MANAGER 0x1480633c8ull      // IConsoleManager::Singleton
 #define GA_XESS_LISTED 0x147d0c514ull           // the menu's cached "XeSS can be chosen" (-1 not asked yet, 0, 1)
@@ -167,7 +168,7 @@ static void metalfx(CPU *c) {
         "r.TemporalAASamples", "r.FidelityFX.FSR3.Enabled", "r.FidelityFX.FSR.Enabled", "r.FidelityFX.FSR.PrimaryUpscale", "r.FidelityFX.FSR.SecondaryUpscale",
         "r.FidelityFX.FSR3.UseRHI", "r.FidelityFX.FSR3.UseNativeDX12", "r.FidelityFX.FSR3.AdjustMipBias", "r.FidelityFX.FI.Enabled", "r.FidelityFX.FI.OverrideSwapChainDX12",
         "r.FidelityFX.FI.UIMode", "r.XeSS.Enabled", "r.TSR.History.ScreenPercentage", "r.SecondaryScreenPercentage.GameViewport", "r.DynamicRes.OperationMode",
-        "r.PostProcessAAQuality", "r.DefaultFeature.AntiAliasing", "r.Upscale.Quality", "r.NGX.Enable", "r.Streamline.DLSSG.Enable" };
+        "r.PostProcessAAQuality", "r.DefaultFeature.AntiAliasing", "r.Upscale.Quality", "r.NGX.Enable", "r.Streamline.DLSSG.Enable", "r.Tonemapper.Sharpen" };
     enum { NW = sizeof wname / sizeof *wname };
     static uint64_t wvar[NW], sharp; static int wval[NW], wlooked, wlogged, idle; static uint64_t last_stamp;
     extern uint64_t rn_metalfx_stamp(void);
@@ -258,10 +259,20 @@ static void apply_tuning(CPU *c) {
     // Only visually-neutral memory/overhead tuning by default so SH2's lighting, shadows, and atmosphere stay authentic.
     apply(c, "r.Streaming.PoolSize=1536,r.LensFlareQuality=0");
 }
+// RT_RN_CVAR_FILE=<path>: console variables to set in a running game (a debugging aid): "name=value" lines, applied
+// when the file appears (it is deleted once read). Checked every 30 frames.
+static void cvar_file(CPU *c) {
+    static const char *path; static int init, n;
+    if (!init) { init = 1; path = getenv("RT_RN_CVAR_FILE"); }
+    if (!path || n++ % 30) return;
+    FILE *f = fopen(path, "r"); if (!f) return;
+    char line[256]; while (fgets(line, sizeof line, f)) { char *eq = strchr(line, '='); if (!eq) continue; *eq = 0; char *v = eq + 1; v[strcspn(v, "\r\n")] = 0; set(c, line, v); }
+    fclose(f); unlink(path);
+}
 static void rhi_Tick(CPU *c) {
     static int done, ticks;
     extern void rn_cheats_tick(CPU *c);
-    timed(c); chosen_resolution(c); rn_cheats_tick(c);
+    timed(c); cvar_file(c); chosen_resolution(c); rn_cheats_tick(c);
     if (done) {
         metalfx(c); hdr_device(c);
         // Re-enforce tuning if the engine's scalability/startup overwrote r.Streaming.PoolSize

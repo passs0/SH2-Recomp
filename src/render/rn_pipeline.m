@@ -184,7 +184,7 @@ static void archive_init(void) {
         mkdir(base, 0755);
         // Remove legacy monolithic pipelines.metallib and any stale temp .metallib files in base dir
         archive_cleanup_dir(base, ".metallib");
-        snprintf(ar_dir, sizeof ar_dir, "%s/pipelines", base);
+        { extern const char *rn_cache_tag(void); snprintf(ar_dir, sizeof ar_dir, "%s/pipelines-%s", base, rn_cache_tag()); }
         mkdir(ar_dir, 0755);
         archive_cleanup_dir(ar_dir, ".tmp");
 

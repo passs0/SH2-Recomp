@@ -52,6 +52,7 @@ void *rn_geometry_pipeline(RnRes *vs, RnRes *gs, RnRes *ps, const uint8_t *decl,
     @autoreleasepool {
         IRCompiler *comp = IRCompilerCreate();
         IRCompilerSetMinimumGPUFamily(comp, IRGPUFamilyMetal3);
+        { extern unsigned rn_ir_flags(void); if (rn_ir_flags()) IRCompilerSetCompatibilityFlags(comp, (IRCompatibilityFlags)rn_ir_flags()); }
         IRCompilerEnableGeometryAndTessellationEmulation(comp, true);
         IRCompilerSetStageInGenerationMode(comp, IRStageInCodeGenerationModeUseSeparateStageInFunction);
         IRCompilerSetInputTopology(comp, IRInputTopologyTriangle);
