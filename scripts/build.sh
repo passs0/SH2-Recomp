@@ -78,4 +78,11 @@ printf '%s\n' "$GAME" > "$HOME/Library/Application Support/sh2-recomp/game-dir.t
 step 6 "Packaging the app"
 make -s app
 make -s pack-image
-echo "Built: $ROOT/build/SILENT HILL 2.app"
+if [[ "${SH2_NO_INSTALL:-0}" != "1" ]]; then
+    DEST="/Applications/SILENT HILL 2.app"
+    rm -rf "$DEST"
+    cp -R "$ROOT/build/SILENT HILL 2.app" "$DEST"
+    echo "Installed: $DEST"
+else
+    echo "Built: $ROOT/build/SILENT HILL 2.app"
+fi

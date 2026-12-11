@@ -56,10 +56,10 @@ Measured at 1080p with MetalFX Balanced (the game renders `1130x636`), Epic pres
 ```zsh
 git clone --recursive https://github.com/passs0/SH2-macOS.git && cd SH2-macOS
 scripts/build.sh "/path/to/SILENT HILL 2"
-open "build/SILENT HILL 2.app"
+open "/Applications/SILENT HILL 2.app"
 ```
 
-- `scripts/build.sh` verifies your GOG executable, translates the game and its audio/TBB DLLs (~3 min), compiles the arm64 app (~15 min on a 10-core Mac), and outputs `build/SILENT HILL 2.app` (or run `setup/macos/build_installer.sh` for a standalone `.dmg`).
+- `scripts/build.sh` verifies your GOG executable, translates the game and its audio/TBB DLLs (~3 min), compiles the arm64 app (~15 min on a 10-core Mac), and installs `SILENT HILL 2.app` into `/Applications` (or run `setup/macos/build_installer.sh` for a standalone `.dmg`).
 - Saves live in `~/Library/Application Support/sh2-recomp`; logs are written to `~/Library/Logs/SH2-recomp.log`.
 - For the cleanest 1080p image, set **MetalFX Preset** to **Quality**. If interactables show a white dot, switch **Settings > Gameplay / HUD > Interaction Icon** to **Button Prompts**.
 - Debugging aids: `RT_RN_SHOT=<prefix>` saves the back buffer, `RT_RN_CVAR_FILE=<file>` sets console variables in a running game, `RT_RN_DUMP_PASSES=<folder>` with `RT_RN_DUMP_KEY=1` writes every render pass of one frame (hold `F9`).

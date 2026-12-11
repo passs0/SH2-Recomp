@@ -480,6 +480,7 @@ final class Installation {
         p.currentDirectoryURL = source
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        env["SH2_NO_INSTALL"] = "1"
         p.environment = env
         let pipe = Pipe()
         p.standardOutput = pipe
