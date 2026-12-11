@@ -97,7 +97,7 @@ index 600f760..ba8cf9f 100644
      fclose(f);
      // imports: every IAT slot points at the native implementation (or its "unimplemented" stub)
 diff --git a/runtime/wasapi.c b/runtime/wasapi.c
-index b556fda..18125fa 100644
+index b556fda..7165c66 100644
 --- a/runtime/wasapi.c
 +++ b/runtime/wasapi.c
 @@ -20,7 +20,7 @@
@@ -109,32 +109,20 @@ index b556fda..18125fa 100644
  static uint64_t vt_enum[8], vt_dev[7], vt_coll[5], vt_props[8], vt_client[15], vt_render[5], vt_clock[6];
  static Obj enumerator, device, collection_render, collection_empty, props, render, aclock;
  
-@@ -43,11 +43,13 @@ static void signal_event(uint64_t h) {
+@@ -43,10 +43,12 @@ static void signal_event(uint64_t h) {
      h_lock(); HObj *o = h_get(h); if (o && o->type == HT_EVENT) { o->state = 1; h_wake(o); } h_unlock();
  }
  static OSStatus render_cb(void *ref, AudioUnitRenderActionFlags *fl, const AudioTimeStamp *ts, UInt32 bus, UInt32 n, AudioBufferList *io) {
 +    static float last_l, last_r;
      float *out = io->mBuffers[0].mData;
--    uint64_t r = cl.rpos, w = cl.wpos, have = w - r, k = have < n ? have : n;
-+    uint64_t r = cl.rpos, w = __atomic_load_n(&cl.wpos, __ATOMIC_ACQUIRE), have = w - r, k = have < n ? have : n;
+     uint64_t r = cl.rpos, w = cl.wpos, have = w - r, k = have < n ? have : n;
      for (uint64_t i = 0; i < k; i++) { uint64_t j = (r + i) % MAXFRAMES; out[2 * i] = cl.ring[2 * j]; out[2 * i + 1] = cl.ring[2 * j + 1]; }
 -    memset(out + 2 * k, 0, (n - k) * 8);
--    cl.rpos = r + k;
 +    if (k) { last_l = out[2 * (k - 1)]; last_r = out[2 * (k - 1) + 1]; }
 +    for (uint64_t i = k; i < n; i++) { last_l *= 0.96f; last_r *= 0.96f; out[2 * i] = last_l; out[2 * i + 1] = last_r; }
-+    __atomic_store_n(&cl.rpos, r + k, __ATOMIC_RELEASE);
+     cl.rpos = r + k;
      cl.played_total += n;
      signal_event(cl.event);   // room for more: wake the renderer
-     return noErr;
-@@ -89,7 +91,7 @@ static void push_frames(const uint8_t *src, uint32_t n, int silent) {
-         uint64_t j = (w + i) % MAXFRAMES;
-         cl.ring[2 * j] = l; cl.ring[2 * j + 1] = r;
-     }
--    cl.wpos = w + n;
-+    __atomic_store_n(&cl.wpos, w + n, __ATOMIC_RELEASE);
- }
- 
- // ---------------- formats ----------------
 @@ -115,7 +117,12 @@ static int accept_format(uint64_t f, int apply) {
  // ---------------- IUnknown helpers ----------------
  static void obj_addref(CPU *c) { RET((uint32_t)++((Obj *)PTR(A0))->refs); }
@@ -158,24 +146,6 @@ index b556fda..18125fa 100644
      if (frames > MAXFRAMES / 2) frames = MAXFRAMES / 2;
      cl.buffer_frames = frames; cl.wpos = cl.rpos = 0;
      cl.initialized = unit_open();
-@@ -187,7 +194,7 @@ static void ac_GetBufferSize(CPU *c) { if (!cl.initialized) { RET(AUDCLNT_E_NOT_
- static void ac_GetStreamLatency(CPU *c) { wr64(A1, 100000); RET(S_OK); }   // 10 ms (100 ns units)
- static void ac_GetCurrentPadding(CPU *c) {
-     if (!cl.initialized) { RET(AUDCLNT_E_NOT_INITIALIZED); return; }
--    uint64_t pad = cl.wpos - cl.rpos;
-+    uint64_t pad = cl.wpos - __atomic_load_n(&cl.rpos, __ATOMIC_ACQUIRE);
-     wr32(A1, (uint32_t)(pad < cl.buffer_frames ? pad : cl.buffer_frames)); RET(S_OK);
- }
- // IsFormatSupported(shareMode, format, **closest)
-@@ -220,7 +227,7 @@ static uint32_t pending;
- // GetBuffer(frames, **data)
- static void rc_GetBuffer(CPU *c) {
-     uint32_t n = (uint32_t)A1;
--    uint64_t pad = cl.wpos - cl.rpos;
-+    uint64_t pad = cl.wpos - __atomic_load_n(&cl.rpos, __ATOMIC_ACQUIRE);
-     if (n + pad > cl.buffer_frames || (uint64_t)n * cl.block_align > sizeof cl.scratch) { RET(AUDCLNT_E_BUFFER_TOO_LARGE); return; }
-     pending = n; wr64(A2, G(cl.scratch)); RET(S_OK);
- }
 @@ -253,10 +260,11 @@ static void build(void) {
      fill(vt_enum, 8, en, "IMMDeviceEnumerator"); fill(vt_dev, 7, dv, "IMMDevice"); fill(vt_coll, 5, co, "IMMDeviceCollection");
      fill(vt_props, 8, ps, "IPropertyStore"); fill(vt_client, 15, ac, "IAudioClient"); fill(vt_render, 5, rc, "IAudioRenderClient");
