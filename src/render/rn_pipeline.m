@@ -377,6 +377,9 @@ static MTLBlendOperation blend_op(unsigned o) {    // EBlendOperation
 // FGraphicsPipelineStateRHIRef RHICreateGraphicsPipelineState(const FGraphicsPipelineStateInitializer &)
 static void rhi_CreateGraphicsPipelineState(CPU *c) {
     uint64_t out = A1, in = A2;
+    { static int on = -1; if (on < 0) on = getenv("RT_RN_PSO_TRACE") != NULL;       // which threads make pipelines, and how long each takes
+      if (on) { static _Atomic uint64_t n; char nm[64] = ""; pthread_getname_np(pthread_self(), nm, sizeof nm); uint64_t k = ++n;
+                if (k > 3000 && k % 5 == 0) RN_LOG("pipeline %llu from thread \"%s\" (%p)\n", (unsigned long long)k, nm, (void *)pthread_self()); } }
     RnRes *decl = rn_res_find(rd64(in + PI_VERTEX_DECL)), *vs = rn_res_find(rd64(in + PI_VS)), *ps = rn_res_find(rd64(in + PI_PS)),
           *blend = rn_res_find(rd64(in + PI_BLEND));
     int other_stages = 0;   // mesh, amplification, geometry
