@@ -42,6 +42,11 @@ Measured at 1080p with MetalFX Balanced (the game renders `1130x636`), Epic pres
 - **Where the GPU time goes:** Lumen's screen probes, the volumetric fog pass (about 5 ms), and a full-resolution compute pass (about 3.4 ms). These are the game's own passes; an M2 Pro has a fraction of the power of the desktop GPUs it was tuned for.
 - **First run:** every shader is converted when the game first asks for it (about 11,000 of them, a few minutes of stutter in the first levels); after that the cache is warm.
 
+## Known limitations
+
+- **Hitches while walking into new areas (100-800 ms, one every 5-10 s):** measured with `RT_RN_*` hitch logging, about 80% of each hitch is the engine's own translated CPU code and only about 15% is the Metal layer or pipeline creation, so there is no cheap fix in the renderer.
+- **Frame rate:** GPU-bound by the engine's Lumen, volumetric fog and compute passes.
+
 ## Install
 
 Requires an Apple Silicon Mac (16 GB unified memory recommended), macOS 15.0+ (macOS 26.0+ for MetalFX frame generation), your own GOG Windows copy of *SILENT HILL 2* (`1.0.10`, build `79785`), Apple Command Line Tools, Python 3.12, [Metal Shader Converter](https://developer.apple.com/metal/shader-converter/), and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) (for the DirectX Shader Compiler).
