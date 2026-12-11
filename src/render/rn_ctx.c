@@ -14,7 +14,10 @@ static uint64_t vtable[CTX_SLOT_COUNT_MAX];
 // autoreleased (a texture view's buffer, for one) was never let go without (see rn_rhi.c).
 extern void *objc_autoreleasePoolPush(void); extern void objc_autoreleasePoolPop(void *);
 static gfn impl[CTX_SLOT_COUNT_MAX];
-#define X(slot, name, d3d11) static void pooled_##slot(CPU *c) { void *p = objc_autoreleasePoolPush(); impl[slot](c); objc_autoreleasePoolPop(p); }
+// Time spent in our natives on the calling thread, read by the hitch log (rn_viewport.m).
+#include <mach/mach_time.h>
+uint64_t rn_native_ticks;
+#define X(slot, name, d3d11) static void pooled_##slot(CPU *c) { uint64_t t0 = mach_absolute_time(); void *p = objc_autoreleasePoolPush(); impl[slot](c); objc_autoreleasePoolPop(p); rn_native_ticks += mach_absolute_time() - t0; }
 #include "ctx_slots.h"
 #undef X
 static const gfn pooled[] = {

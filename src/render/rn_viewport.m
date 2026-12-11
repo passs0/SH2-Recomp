@@ -7,6 +7,7 @@
 #import <QuartzCore/CAEDRMetadata.h>
 #import <AppKit/AppKit.h>
 #include <pthread.h>
+#include <mach/mach_time.h>
 #include <stdatomic.h>
 #include <unistd.h>
 #include <math.h>
@@ -371,14 +372,17 @@ static void hitch_top(double secs, char *out, size_t n) {
         len += (size_t)snprintf(out + len, n - len, " F_%llx:%u", (unsigned long long)top[b].fn, top[b].n); top[b].n = 0;
     }
 }
+extern uint64_t rn_native_ticks;
 static void hitch_note(CPU *c) {
+    static uint64_t nt0; static mach_timebase_info_data_t tbi; if (!tbi.denom) mach_timebase_info(&tbi);
+    double nat = (double)(rn_native_ticks - nt0) * tbi.numer / tbi.denom / 1e6; nt0 = rn_native_ticks;
     static int started; if (!started) { started = 1; pthread_t t; pthread_create(&t, NULL, hitch_sampler, NULL); pthread_detach(t); }
     hitch_cpu = c;
     static double last, ms0; static uint64_t sh0, gp0, cp0, tx0, st0, n; double ms = rn_pipeline_seconds() * 1e3;
     double now = CACurrentMediaTime(), dt = last ? now - last : 0; last = now;
     uint64_t sh[4], ps[6], nt, tb, stt[3]; rn_shader_stats(sh); rn_pipeline_stats(ps); rn_texture_stats(&nt, &tb);
     { extern void rn_texture_streaming_stats(uint64_t s[3]); rn_texture_streaming_stats(stt); }
-    if (n++ > 600 && dt > 0.09) { static int logged; char hot[400]; hitch_top(dt, hot, sizeof hot); if (logged++ < 400) RN_LOG("hot:%s\nhitch %.0f ms (%.0f ms of it making pipelines): +%llu shaders converted, +%llu graphics and +%llu compute pipelines, %+lld textures, +%llu streamed in\n", hot, dt * 1e3, ms - ms0,
+    if (n++ > 600 && dt > 0.09) { static int logged; char hot[400]; hitch_top(dt, hot, sizeof hot); if (logged++ < 400) RN_LOG("hot:%s\nhitch %.0f ms (%.0f ms in our natives, %.0f ms of it making pipelines): +%llu shaders converted, +%llu graphics and +%llu compute pipelines, %+lld textures, +%llu streamed in\n", hot, dt * 1e3, nat, ms - ms0,
         (unsigned long long)(sh[0] - sh0), (unsigned long long)(ps[0] - gp0), (unsigned long long)(ps[3] - cp0), (long long)nt - (long long)tx0, (unsigned long long)(stt[0] - st0)); }
     sh0 = sh[0]; gp0 = ps[0]; cp0 = ps[3]; tx0 = nt; st0 = stt[0]; ms0 = ms;
 }
